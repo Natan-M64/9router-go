@@ -108,12 +108,14 @@ const connectionsEndpoints = {
   // single SQLite transaction, so the pool can never end up with two rows
   // sharing a priority. Reordering client-side with two PUTs could not: a
   // partial failure left a tied pair that no later click could undo.
-  reorderConnection: (id: string, direction: 'up' | 'down') =>
-    request<{ status: string; id: string; connections: ProviderConnection[] }>(
+  // The response carries no connection rows: they are hydrated with upstream
+  // credentials server-side, and callers refresh through GET /api/connections.
+  reorderConnection: (id: string, direction: 'up' | 'down', targetId?: string) =>
+    request<{ status: string; id: string }>(
       `/api/connections/${encodeURIComponent(id)}/reorder`,
       {
         method: 'POST',
-        body: JSON.stringify({ direction }),
+        body: JSON.stringify(targetId ? { direction, targetId } : { direction }),
       }
     ),
   deleteConnection: (id: string) =>
