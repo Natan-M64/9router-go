@@ -994,6 +994,10 @@ func (h *DashboardHandler) HandleReorderConnection(w http.ResponseWriter, r *htt
 	}
 	var body struct {
 		Direction string `json:"direction"`
+		// TargetID is the visible neighbour the row should take the place of.
+		// The provider page renders a tab-filtered list, so that neighbour is
+		// not always the pool neighbour; when it is set it wins over Direction.
+		TargetID string `json:"targetId"`
 	}
 	if err := json.Unmarshal(raw, &body); err != nil {
 		handlerutil.WriteJSONError(w, http.StatusBadRequest, "invalid JSON")
@@ -1006,6 +1010,11 @@ func (h *DashboardHandler) HandleReorderConnection(w http.ResponseWriter, r *htt
 		direction = -1
 	case "down":
 		direction = 1
+	case "":
+		if strings.TrimSpace(body.TargetID) == "" {
+			handlerutil.WriteJSONError(w, http.StatusBadRequest, `direction must be "up" or "down"`)
+			return
+		}
 	default:
 		handlerutil.WriteJSONError(w, http.StatusBadRequest, `direction must be "up" or "down"`)
 		return
@@ -1021,17 +1030,32 @@ func (h *DashboardHandler) HandleReorderConnection(w http.ResponseWriter, r *htt
 		return
 	}
 
-	if err := h.Repo.ReorderProviderConnections(conn.Provider, id, direction); err != nil {
-		handlerutil.WriteJSONError(w, http.StatusInternalServerError, err.Error())
+	var moveErr error
+	if target := strings.TrimSpace(body.TargetID); target != "" {
+		// A target outside this pool is a caller mistake, not a server fault:
+		// report it as a client error instead of a 500 from the transaction.
+		targetConn, tErr := h.Repo.GetProviderConnectionByID(target)
+		if tErr != nil {
+			handlerutil.WriteJSONError(w, http.StatusInternalServerError, tErr.Error())
+			return
+		}
+		if targetConn == nil || targetConn.Provider != conn.Provider {
+			handlerutil.WriteJSONError(w, http.StatusBadRequest, "targetId must name a connection in the same provider pool")
+			return
+		}
+		moveErr = h.Repo.SwapProviderConnections(conn.Provider, id, target)
+	} else {
+		moveErr = h.Repo.ReorderProviderConnections(conn.Provider, id, direction)
+	}
+	if moveErr != nil {
+		handlerutil.WriteJSONError(w, http.StatusInternalServerError, moveErr.Error())
 		return
 	}
 
-	conns, err := h.Repo.GetProviderConnections(conn.Provider, false)
-	if err != nil {
-		handlerutil.WriteJSONError(w, http.StatusInternalServerError, err.Error())
-		return
-	}
-	handlerutil.WriteJSON(w, http.StatusOK, map[string]any{"status": "ok", "id": id, "connections": conns})
+	// The response carries no connection rows: they are hydrated with upstream
+	// credentials, and both dashboard callers refresh through GET /api/connections
+	// instead of reading this body.
+	handlerutil.WriteJSON(w, http.StatusOK, map[string]any{"status": "ok", "id": id})
 }
 
 func mergeMapField(target map[string]any, key string, source map[string]any) {

@@ -1725,22 +1725,19 @@
     }
   }
 
-  // Priority reordering.
-  // Single server-side transactional call instead of two independent PUTs:
-  // a partial failure between those two writes left two rows sharing a
-  // priority, and a stable sort over tied priorities made every later click a
-  // literal no-op — the pair became permanently un-reorderable through the UI.
-  // The in-flight flag also stops a second click from firing a swap computed
-  // from the same stale list (last-write-wins, so the list appeared frozen).
+  // The rendered list is tabConnections (a per-tab filter), so both the index
+  // and the neighbour must come from that list: indexing providerConnections
+  // with a filtered index reordered the hidden row instead of the clicked one,
+  // and the visible order never moved.
   async function swapPriority(idx: number, delta: -1 | 1) {
-    const conn = providerConnections[idx]
+    const conn = tabConnections[idx]
     if (!conn || reorderingConnId) return
-    const target = providerConnections[idx + delta]
+    const target = tabConnections[idx + delta]
     if (!target) return
 
     reorderingConnId = conn.id
     try {
-      await api.reorderConnection(conn.id, delta < 0 ? 'up' : 'down')
+      await api.reorderConnection(conn.id, delta < 0 ? 'up' : 'down', target.id)
       onRefresh()
     } catch (err) {
       alert(`Reorder failed: ${err instanceof Error ? err.message : String(err)}`)
@@ -4269,7 +4266,7 @@
       <div class="relative z-50 flex min-w-0 flex-col divide-y divide-black/[0.03] dark:divide-white/[0.03] max-h-[500px] overflow-y-auto pr-1">
         {#each tabConnections as conn, idx (conn.id)}
           {@const isFirst = idx === 0}
-          {@const isLast = idx === providerConnections.length - 1}
+          {@const isLast = idx === tabConnections.length - 1}
           {@const isSelected = selectedConnIds.includes(conn.id)}
           {@const status = oneByOneStatuses[conn.id]}
           {@const specificData = conn.providerSpecificData as Record<string, unknown> | undefined}
@@ -4284,7 +4281,7 @@
                the verdict it returns. -->
           {@const connBadge = badgeFor(status, conn.testStatus, lastErr)}
           {#if tabMatches(conn)}
-          <div class="flex min-w-0 items-stretch">
+          <div class="flex min-w-0 items-stretch" data-connection-id={conn.id}>
             <!-- Multi-select checkbox -->
             <div class="flex shrink-0 items-center pl-1 sm:pl-2">
               <input

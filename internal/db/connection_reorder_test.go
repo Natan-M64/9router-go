@@ -267,3 +267,68 @@ func TestUpdateConnectionData_LeavesOtherColumnsAlone(t *testing.T) {
 		t.Errorf("data = %q, want the refreshed payload", got.Data)
 	}
 }
+
+// SwapProviderConnections relocates a row to the slot of a row the operator
+// sees as its neighbour. The provider page filters rows by tab, so that
+// neighbour can be several pool slots away; the move must land the row there
+// rather than swapping with the pool neighbour the operator never saw.
+func TestSwapProviderConnections_RelocatesToVisibleNeighbour(t *testing.T) {
+	tests := []struct {
+		name   string
+		id     string
+		target string
+		want   []string
+	}{
+		{
+			name:   "adjacent target behaves like a swap",
+			id:     "a",
+			target: "b",
+			want:   []string{"b", "a", "c", "d"},
+		},
+		{
+			name:   "moving down lands the row after a non-adjacent target",
+			id:     "a",
+			target: "d",
+			want:   []string{"b", "c", "d", "a"},
+		},
+		{
+			name:   "moving up into a non-adjacent slot",
+			id:     "d",
+			target: "b",
+			want:   []string{"a", "d", "b", "c"},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			database, cleanup := setupTestDB(t)
+			defer cleanup()
+			repo := NewRepo(database)
+			seedOrderedConnections(t, repo, "antigravity", []string{"a", "b", "c", "d"}, nil)
+
+			if err := repo.SwapProviderConnections("antigravity", tt.id, tt.target); err != nil {
+				t.Fatalf("SwapProviderConnections() error = %v", err)
+			}
+			order, _ := rankedPool(t, repo, "antigravity")
+			if !slices.Equal(order, tt.want) {
+				t.Errorf("pool = %v, want %v", order, tt.want)
+			}
+		})
+	}
+}
+
+func TestSwapProviderConnections_RejectsForeignTarget(t *testing.T) {
+	database, cleanup := setupTestDB(t)
+	defer cleanup()
+	repo := NewRepo(database)
+	seedOrderedConnections(t, repo, "antigravity", []string{"a", "b"}, nil)
+	seedOrderedConnections(t, repo, "opencode", []string{"x"}, nil)
+
+	if err := repo.SwapProviderConnections("antigravity", "a", "x"); err == nil {
+		t.Fatal("SwapProviderConnections() error = nil, want the foreign target rejected")
+	}
+	order, _ := rankedPool(t, repo, "antigravity")
+	if !slices.Equal(order, []string{"a", "b"}) {
+		t.Errorf("pool = %v, want the rejected move to change nothing", order)
+	}
+}
