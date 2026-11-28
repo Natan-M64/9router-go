@@ -138,6 +138,10 @@ func RegisterRoutes(r chi.Router, h *DashboardHandler) {
 		r.Delete("/providers/{id}", h.HandleDeleteConnection)
 		r.Post("/connections/{id}/test", h.HandleTestConnection)
 		r.Post("/providers/{id}/test", h.HandleTestConnection)
+		// Priority reordering for the provider page's up/down chevrons. The swap
+		// and the 1..N renumbering run in one transaction server-side.
+		r.Post("/connections/{id}/reorder", h.HandleReorderConnection)
+		r.Post("/providers/{id}/reorder", h.HandleReorderConnection)
 		r.Get("/providers/{id}/models", h.HandleGetConnectionModels)
 		r.Get("/providers/{id}/export-keys", h.HandleExportProviderKeys)
 		// Bulk removal for the rows the import path writes; the single-row form
