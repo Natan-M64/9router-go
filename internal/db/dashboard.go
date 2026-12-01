@@ -109,6 +109,19 @@ func (r *Repo) SetConnectionPriority(id string, priority int) error {
 // normalising to 1..N also repairs any duplicates left behind by older data.
 // direction is -1 to move the row up and +1 to move it down.
 func (r *Repo) ReorderProviderConnections(provider, id string, direction int) error {
+	return r.moveProviderConnection(provider, id, "", direction)
+}
+
+// SwapProviderConnections moves id into the slot held by target and renumbers
+// the pool. The dashboard's provider page lists rows through a tab filter, so
+// the row above/below a visible entry is not necessarily the pool neighbour:
+// the caller passes the visible neighbour's id and the row is relocated to that
+// slot (a swap when the two are adjacent). Both rows must belong to provider.
+func (r *Repo) SwapProviderConnections(provider, id, target string) error {
+	return r.moveProviderConnection(provider, id, target, 0)
+}
+
+func (r *Repo) moveProviderConnection(provider, id, targetID string, direction int) error {
 	tx, err := r.db.Begin()
 	if err != nil {
 		return fmt.Errorf("reorder %s/%s: begin transaction: %w", provider, id, err)
@@ -138,17 +151,31 @@ func (r *Repo) ReorderProviderConnections(provider, id string, direction int) er
 	}
 	_ = rows.Close()
 
-	idx := slices.Index(order, id)
-	if idx < 0 {
+	from := slices.Index(order, id)
+	if from < 0 {
 		return fmt.Errorf("reorder %s/%s: connection not found in provider pool", provider, id)
 	}
-	target := idx + direction
-	if target < 0 || target >= len(order) {
-		// Already at the edge: still renumber, so a pool carrying stale or
-		// duplicate priorities is normalised even on a no-move request.
-		target = idx
-	} else {
-		order[idx], order[target] = order[target], order[idx]
+
+	to := from
+	switch {
+	case targetID != "":
+		to = slices.Index(order, targetID)
+		if to < 0 {
+			return fmt.Errorf("reorder %s/%s: target %s not found in provider pool", provider, id, targetID)
+		}
+	case direction != 0:
+		to = from + direction
+		if to < 0 || to >= len(order) {
+			// Already at the edge: still renumber, so a pool carrying stale or
+			// duplicate priorities is normalised even on a no-move request.
+			to = from
+		}
+	}
+
+	if to != from {
+		moved := order[from]
+		order = slices.Delete(order, from, from+1)
+		order = slices.Insert(order, to, moved)
 	}
 
 	now := time.Now().UTC().Format(time.RFC3339)
