@@ -1,0 +1,11 @@
+### chore(sync): merge luqman-v1 upstream through `1ff84c8b`
+- Integrate 144 upstream commits from fork base `dedcbfdb` (`0dfe6347..1ff84c8b`), including the request translator split by domain (#1679), provider executor split (#1564), chat combo handler split (#1528), Antigravity `paidTier` plan labels (#1717), `provider.sort` (#1705), advisory quota headers (#1712), opt-in Codex plan order (#1718), `qoder-team` usage support, and the OpenWrt workflow scope filter.
+- Resolve the four merge conflicts preserving fork behavior:
+  - `CHANGELOG.md`: keep the fork file intact (`--ours`).
+  - `Makefile`: keep both `ci-local` (fork) and `audit-file-size` (upstream) in `.PHONY`.
+  - `internal/handlers/dashboard/connections.go`: keep both `"venice"` (fork) and `"qoder-team"` (upstream) in `usageSupportedProviders` and `usageApikeyProviders`.
+  - `internal/translator/request.go`: take upstream's #1679 split and port the fork's `system` string-to-text-block promotion into `AnchorClaudeCacheWithTTL` (`internal/translator/request_cache_control.go`).
+- Fix post-merge test compatibility:
+  - `internal/handlers/chat/fallback_clarity_test.go`: pass `"", ""` for the new `(provider, model)` parameters of `applyTokenSavers`.
+  - `internal/handlers/dashboard/usage_throttle_test.go`: isolate `usageReadCache` inside `fastQuotaGate` so upstream tests reusing a connection ID do not hit the fork's 70 s usage cache across subtests.
+- Verified: `go vet ./...` clean; `go test -count=1 ./...` passing (`internal/handlers/dashboard/...` re-run green after the `fastQuotaGate` fix); `make test-integration` (`-tags=integration -race`) passing; `bun run build`, `oxlint --deny-warnings`, `bun run ratchet:svelte`, and `bun test src scripts` (1,166 passing across 90 files) green; `git diff --check` clean; independent read-only review found no blockers.
