@@ -30,7 +30,11 @@ printf 'shard %s/%s: %d packages\n' "$shard" "$total" "${#pkgs[@]}"
 
 case $mode in
   test)
-    go vet "${pkgs[@]}"
+    # Isolate go vet's build cache from go test -covermode=atomic to avoid
+    # go1.27.4 linker fingerprint mismatches on cross-shard imports.
+    vet_cache=$(mktemp -d)
+    GOCACHE="$vet_cache" go vet "${pkgs[@]}"
+    rm -rf "$vet_cache"
     go test -count=1 -covermode=atomic -coverprofile="coverage-${shard}.out" "${pkgs[@]}"
     ;;
   race)
