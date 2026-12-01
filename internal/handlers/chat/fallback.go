@@ -927,14 +927,14 @@ func (h *ChatHandler) tryForwardWithConnection(f forwardRequestParams) error {
 		// A provider that moved this request onto its Messages endpoint: the
 		// body is Claude-shaped because the lane was chosen for this request,
 		// not because the provider's registry entry declares one format.
-		providerCfg.ClaudeMessagesURL != "")
+		providerCfg.ClaudeMessagesURL != "" && providerCfg.BaseURL == providerCfg.ClaudeMessagesURL)
 
 	// upstreamClaude is what the executor needs to translate the Claude reply
 	// back for a Chat Completions client. Anthropic's own API and a third-party
 	// Messages endpoint both answer in Claude, so both take the caller's
 	// anthropic-beta merge below; only Anthropic's own wants the beta query and
 	// the OAuth cloaking, which stay on isAnthropic alone.
-	upstreamClaude := isAnthropic || servesClaudeMessages(provider, providerCfg) || providerCfg.ClaudeMessagesURL != ""
+	upstreamClaude := isAnthropic || servesClaudeMessages(provider, providerCfg) || (providerCfg.ClaudeMessagesURL != "" && providerCfg.BaseURL == providerCfg.ClaudeMessagesURL)
 	compressStart := time.Now()
 	pipedBody, origTokens, savedTokens, savedPct := h.applyTokenSavers(ctx, body, claudeNative, provider, model)
 	compressDurMs := int(time.Since(compressStart).Milliseconds())

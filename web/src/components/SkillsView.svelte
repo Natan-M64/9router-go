@@ -284,12 +284,12 @@
 
     {#each ghResults as hit (hit.fullName)}
       <div class="flex items-start gap-3 p-3 rounded-lg bg-surface-2 border border-border-subtle">
-        <img
-          src={hit.avatar}
-          alt=""
-          class="w-7 h-7 rounded-full shrink-0 border border-border-subtle"
-          loading="lazy"
-        />
+        <div
+          class="w-7 h-7 rounded-full shrink-0 border border-border-subtle bg-surface-3 flex items-center justify-center text-text-muted"
+          aria-hidden="true"
+        >
+          <span class="material-symbols-outlined text-[15px]">deployed_code</span>
+        </div>
         <div class="min-w-0 flex-1">
           <div class="flex items-center gap-2 flex-wrap">
             <a

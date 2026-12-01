@@ -126,11 +126,19 @@ func ForwardAutoclaw(w http.ResponseWriter, req *Request) error {
 		if err := resp.Body.Close(); err != nil {
 			return fmt.Errorf("autoclaw: close response body: %w", err)
 		}
+		retryRefresh := result.RefreshToken
+		if retryRefresh == "" {
+			retryRefresh = refreshToken
+		}
+		retryAccess := result.AccessToken
+		if retryAccess == "" {
+			retryAccess = accessToken
+		}
 		result, err = oauth.Refresh(req.Ctx, &oauth.Params{
 			Client:               req.Client,
 			Provider:             "autoclaw",
-			RefreshToken:         refreshToken,
-			AccessToken:          accessToken,
+			RefreshToken:         retryRefresh,
+			AccessToken:          retryAccess,
 			Force:                true,
 			ProviderSpecificData: map[string]string{"device_id": deviceID, "base_url": autoclawBase(req)},
 		})
