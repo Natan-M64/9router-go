@@ -72,8 +72,13 @@ func (h *hitRecorder) count(label string) int {
 func fastQuotaGate(t *testing.T) {
 	t.Helper()
 	prev := quotaFetchGate
+	prevCache := usageReadCache
 	quotaFetchGate = fetchgate.New(usageFetchGap, 0)
-	t.Cleanup(func() { quotaFetchGate = prev })
+	usageReadCache = newUsageReadCacheStore()
+	t.Cleanup(func() {
+		quotaFetchGate = prev
+		usageReadCache = prevCache
+	})
 }
 
 // assertSpaced fails when the reads were not paced — the exact shape that got
