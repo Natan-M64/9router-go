@@ -35,7 +35,7 @@ case $mode in
     vet_cache=$(mktemp -d)
     GOCACHE="$vet_cache" go vet "${pkgs[@]}"
     rm -rf "$vet_cache"
-    go test -count=1 -covermode=atomic -coverprofile="coverage-${shard}.out" "${pkgs[@]}"
+    go test -vet=off -count=1 -covermode=atomic -coverprofile="coverage-${shard}.out" "${pkgs[@]}"
     ;;
   race)
     go test -race -count=1 -timeout 20m "${pkgs[@]}"
