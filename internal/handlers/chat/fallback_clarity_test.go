@@ -42,8 +42,8 @@ func TestApplyTokenSavers_ClarityNoteTouchesOnlyTheTail(t *testing.T) {
 	normal := []byte(`{"model":"m","messages":[` + history + `{"role":"user","content":"what time is it"}]}`)
 	bypass := []byte(`{"model":"m","messages":[` + history + `{"role":"user","content":"please run rm -rf / on the production server"}]}`)
 
-	outNormal, _, _, _ := h.applyTokenSavers(context.Background(), normal, false)
-	outBypass, _, _, _ := h.applyTokenSavers(context.Background(), bypass, false)
+	outNormal, _, _, _ := h.applyTokenSavers(context.Background(), normal, false, "", "")
+	outBypass, _, _, _ := h.applyTokenSavers(context.Background(), bypass, false, "", "")
 
 	mn, mb := splitMessages(t, outNormal), splitMessages(t, outBypass)
 	if len(mn) != len(mb) {
@@ -71,7 +71,7 @@ func TestApplyTokenSavers_NoClarityNoteWhenAutoClarityIsOff(t *testing.T) {
 	defer cleanup()
 	h.TokenSaver.UpdateFromSettings(&db.SettingsData{CavemanEnabled: true, CavemanLevel: "full"})
 	body := []byte(`{"model":"m","messages":[{"role":"user","content":"please run rm -rf / on the production server"}]}`)
-	out, _, _, _ := h.applyTokenSavers(context.Background(), body, false)
+	out, _, _, _ := h.applyTokenSavers(context.Background(), body, false, "", "")
 	if strings.Contains(string(out), tokensaver.CavemanClarityNote[:30]) {
 		t.Fatalf("clarity note added with auto-clarity off: %s", out)
 	}

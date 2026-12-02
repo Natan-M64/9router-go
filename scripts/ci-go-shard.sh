@@ -31,7 +31,19 @@ printf 'shard %s/%s: %d packages\n' "$shard" "$total" "${#pkgs[@]}"
 case $mode in
   test)
     go vet "${pkgs[@]}"
-    go test -count=1 -covermode=atomic -coverprofile="coverage-${shard}.out" "${pkgs[@]}"
+    # Exclude packages with no test files from -coverprofile: in Go 1.27.4,
+    # passing a testless transitive dependency (e.g. internal/codexplan) alongside
+    # cmd/9router-go to `go test -covermode=atomic -coverprofile` triggers a
+    # linker fingerprint mismatch on shared dependencies (internal/daemon).
+    test_pkgs=()
+    while IFS= read -r pkg; do
+      [[ -n $pkg ]] && test_pkgs+=("$pkg")
+    done < <(go list -f '{{if or .TestGoFiles .XTestGoFiles}}{{.ImportPath}}{{end}}' "${pkgs[@]}")
+    if (( ${#test_pkgs[@]} > 0 )); then
+      go test -count=1 -covermode=atomic -coverprofile="coverage-${shard}.out" "${test_pkgs[@]}"
+    else
+      printf 'mode: atomic\n' > "coverage-${shard}.out"
+    fi
     ;;
   race)
     go test -race -count=1 -timeout 20m "${pkgs[@]}"
