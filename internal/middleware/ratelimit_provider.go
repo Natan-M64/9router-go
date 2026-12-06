@@ -20,19 +20,6 @@ import (
 	"9router/proxy/internal/observ"
 )
 
-// Provider-scope admission.
-//
-// The same limiter serves a second scope. A custom provider is one providerNodes
-// row — a single upstream endpoint shared by every connection under it — so what
-// it tolerates is a property of that endpoint, not of the key calling it. Rather
-// than a second limiter (two copies of the sliding window and the FIFO queue,
-// free to drift apart), a provider's slot lives in these same maps under a
-// namespaced key.
-//
-// Precedence is deliberately key-first: the middleware refuses a caller that has
-// spent its own allowance before a provider slot is ever considered, so one
-// misbehaving caller cannot consume the capacity every other caller depends on.
-
 // ProviderScopeKey namespaces one provider's slot inside the shared limiter maps.
 func ProviderScopeKey(providerID string) string { return "prov:" + providerID }
 
