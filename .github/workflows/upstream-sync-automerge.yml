@@ -56,8 +56,8 @@ jobs:
           # from outside this repository.
           row=$(gh pr list --repo "$GITHUB_REPOSITORY" --state open --head "$branch" \
             --json number,headRefOid,isDraft,isCrossRepository \
-            --jq '[.[] | select(.isCrossRepository == false)] | .[0] | "\(.number) \(.headRefOid) \(.isDraft)"')
-          if [[ -z $row || $row == "  " ]]; then
+            --jq '[.[] | select(.isCrossRepository == false)] | if length == 0 then "" else (.[0] | "\(.number) \(.headRefOid) \(.isDraft)") end')
+          if [[ -z $row ]]; then
             printf 'No open same-repository PR for %s; nothing to merge.\n' "$branch"
             exit 0
           fi
