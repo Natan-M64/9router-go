@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
 # Runs vet and the test suite for one shard of the Go packages.
 #
-#   ci-go-shard.sh <shard> <total> test   vet + tests, with a coverage profile
+#   ci-go-shard.sh <shard> <total> test   vet + tests
 #   ci-go-shard.sh <shard> <total> race   tests under the race detector
 #
-# The coverage profile is written to coverage-<shard>.out in the working
-# directory; the coverage job concatenates them (the shards are disjoint, so a
-# block never appears twice).
+# Coverage is measured by the dedicated `coverage` job: `-coverpkg=./...` makes
+# every package instrumented in every binary (upstream #1767), which also means
+# a per-shard profile would no longer be disjoint.
 set -euo pipefail
 
 shard=${1:?shard index required}
@@ -31,19 +31,12 @@ printf 'shard %s/%s: %d packages\n' "$shard" "$total" "${#pkgs[@]}"
 case $mode in
   test)
     go vet "${pkgs[@]}"
-    # Exclude packages with no test files from -coverprofile: in Go 1.27.4,
-    # passing a testless transitive dependency (e.g. internal/codexplan) alongside
-    # cmd/9router-go to `go test -covermode=atomic -coverprofile` triggers a
-    # linker fingerprint mismatch on shared dependencies (internal/daemon).
-    test_pkgs=()
-    while IFS= read -r pkg; do
-      [[ -n $pkg ]] && test_pkgs+=("$pkg")
-    done < <(go list -f '{{if or .TestGoFiles .XTestGoFiles}}{{.ImportPath}}{{end}}' "${pkgs[@]}")
-    if (( ${#test_pkgs[@]} > 0 )); then
-      go test -count=1 -covermode=atomic -coverprofile="coverage-${shard}.out" "${test_pkgs[@]}"
-    else
-      printf 'mode: atomic\n' > "coverage-${shard}.out"
-    fi
+    # Coverage is measured by the dedicated `coverage` job, which passes
+    # -coverpkg=./... (upstream #1767). That flag is what keeps every dependent
+    # package compiled in one configuration; producing a profile here would
+    # either re-trigger the linker fingerprint mismatch or stop the per-shard
+    # profiles from being disjoint.
+    go test -count=1 "${pkgs[@]}"
     ;;
   race)
     go test -race -count=1 -timeout 20m "${pkgs[@]}"
