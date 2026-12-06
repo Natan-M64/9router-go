@@ -517,14 +517,18 @@
   // The in-flight flag also stops a second click from firing a swap computed
   // from the same stale list (last-write-wins, so the list appeared frozen).
   async function swapPriority(idx: number, delta: -1 | 1) {
-    const conn = providerConnections[idx]
+    // The page renders a tab-filtered list, so the visible neighbour is not
+    // always the pool neighbour. Resolve the target from the visible list and
+    // send its id: the server otherwise moves the row relative to a hidden one
+    // and the click looks like a no-op (fork fix, kept across the split).
+    const conn = tabConnections[idx]
     if (!conn || reorderingConnId) return
-    const target = providerConnections[idx + delta]
+    const target = tabConnections[idx + delta]
     if (!target) return
 
     reorderingConnId = conn.id
     try {
-      await api.reorderConnection(conn.id, delta < 0 ? 'up' : 'down')
+      await api.reorderConnection(conn.id, delta < 0 ? 'up' : 'down', target.id)
       onRefresh()
     } catch (err) {
       alert(`Reorder failed: ${err instanceof Error ? err.message : String(err)}`)
@@ -980,7 +984,7 @@
                the verdict it returns. -->
           {@const connBadge = badgeFor(status, conn.testStatus, lastErr)}
           {#if tabMatches(conn)}
-          <div class="flex min-w-0 items-stretch">
+          <div class="flex min-w-0 items-stretch" data-connection-id={conn.id}>
             <!-- Multi-select checkbox -->
             <div class="flex shrink-0 items-center pl-1 sm:pl-2">
               <input

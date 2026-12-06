@@ -1,6 +1,7 @@
 package db
 
 import (
+	"context"
 	"fmt"
 	"time"
 )
@@ -45,7 +46,7 @@ type UsageBundleWrite struct {
 // The per-statement error messages are preserved verbatim, because operators'
 // log greps and the alerting rules match on them.
 func (r *Repo) WriteUsageBundle(b UsageBundleWrite) error {
-	tx, err := r.db.Begin()
+	tx, err := r.db.BeginTx(context.Background(), nil)
 	if err != nil {
 		return fmt.Errorf("begin usage bundle: %w", err)
 	}
@@ -57,7 +58,7 @@ func (r *Repo) WriteUsageBundle(b UsageBundleWrite) error {
 	}()
 
 	timestamp := time.Now().UTC().Format(time.RFC3339)
-	if _, err := tx.Exec(
+	if _, err := tx.ExecContext(context.Background(),
 		`INSERT INTO usageHistory (timestamp, provider, model, connectionId, apiKey, clientKey, endpoint, promptTokens, completionTokens, cost, status, tokens, meta)
 		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		timestamp, b.Provider, b.Model, b.ConnectionID, b.APIKey, b.ClientKey, b.Endpoint,
@@ -68,7 +69,7 @@ func (r *Repo) WriteUsageBundle(b UsageBundleWrite) error {
 
 	if b.DetailID != "" {
 		detailTS := time.Now().UTC().Format("2006-01-02T15:04:05.000Z")
-		if _, err := tx.Exec(
+		if _, err := tx.ExecContext(context.Background(),
 			// CAST is load-bearing: a []byte bound directly lands as
 			// typeof(data)='blob' and stops comparing equal to a string, which
 			// would break every WHERE data = ? the dashboard runs.

@@ -179,16 +179,21 @@ func (h *ChatHandler) applyTokenSavers(ctx context.Context, body []byte, claudeN
 	// count the earlier persona's bytes a second time.
 	beforeLen := len(out)
 	if h.TokenSaver.CavemanEnabled() {
-		bypass := false
-		if h.TokenSaver.CavemanAutoClarity() && tokensaver.ShouldBypassCaveman(out) {
-			bypass = true
+		// A destructive or risky turn keeps the same prompt so the upstream
+		// prefix cache still matches, and only the tail changes: the clarity
+		// note cancels the terse-output rules for that reply. Dropping the
+		// prompt instead shifted every message index, which is the regression
+		// this branch used to have.
+		autoClarity := h.TokenSaver.CavemanAutoClarity() && tokensaver.ShouldBypassCaveman(out)
+		prompt := tokensaver.GetCavemanPromptWithLang(h.TokenSaver.CavemanLevel(), h.TokenSaver.CavemanLanguage())
+		if next, did := inject(out, prompt); did {
+			out = next
+			recordPersonaInjection(&origTokens, &savedTokens, beforeLen, len(next))
+			beforeLen = len(out)
 		}
-		if !bypass {
-			prompt := tokensaver.GetCavemanPromptWithLang(h.TokenSaver.CavemanLevel(), h.TokenSaver.CavemanLanguage())
-			if next, did := inject(out, prompt); did {
+		if autoClarity {
+			if next, did := tokensaver.AppendTailUserNote(out, tokensaver.CavemanClarityNote); did {
 				out = next
-				recordPersonaInjection(&origTokens, &savedTokens, beforeLen, len(next))
-				beforeLen = len(out)
 			}
 		}
 	}
