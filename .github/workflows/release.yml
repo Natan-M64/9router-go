@@ -399,6 +399,11 @@ jobs:
       # not achieve. Until that PR lands this step is a no-op and the companion
       # keeps building on its own daily schedule.
       - name: Dispatch the Android companion build
+        # The release is already published by this point. A failed Telegram
+        # notification must not skip the companion dispatch, so this step runs
+        # whenever the run was not cancelled — the default success() would drop
+        # it after any earlier failure.
+        if: ${{ !cancelled() }}
         run: |
           set -euo pipefail
           TOKEN="${{ secrets.APP_DISPATCH_TOKEN }}"
