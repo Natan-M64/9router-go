@@ -144,7 +144,7 @@ func TestPlaygroundChatRequiresDashboardAuth(t *testing.T) {
 		t.Fatalf("anonymous POST /api/playground/chat = %d, want 401 (body: %s)", res.Status, truncate(res.Body))
 	}
 
-	session, err := auth.Sign(auth.Secret(), time.Now())
+	session, err := auth.Sign(auth.Secret(), time.Now(), auth.TokenTTL)
 	if err != nil {
 		t.Fatalf("sign session: %v", err)
 	}
@@ -184,7 +184,7 @@ func TestPlaygroundChatRejectsClientKeyWhenLoginRequired(t *testing.T) {
 
 func playgroundSessionOptions(t *testing.T) []RequestOpt {
 	t.Helper()
-	session, err := auth.Sign(auth.Secret(), time.Now())
+	session, err := auth.Sign(auth.Secret(), time.Now(), auth.TokenTTL)
 	if err != nil {
 		t.Fatalf("sign dashboard session: %v", err)
 	}

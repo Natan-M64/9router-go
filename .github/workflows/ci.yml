@@ -338,14 +338,6 @@ jobs:
       - name: Vet and test shard
         run: bash scripts/ci-go-shard.sh ${{ matrix.shard }} 3 test
 
-      - name: Upload coverage shard
-        uses: actions/upload-artifact@v4
-        with:
-          name: coverage-shard-${{ matrix.shard }}
-          path: coverage-${{ matrix.shard }}.out
-          retention-days: 1
-          if-no-files-found: error
-
   # Every gate above is structurally blind to the DOM. `tsc` reads types,
   # `vite build` bundles, the ratchet counts diagnostics, and `go test`
   # exercises the HTTP API without rendering a component — so a destructive
@@ -515,32 +507,39 @@ jobs:
   # rule; the profile is the artifact and scripts/coverage-gate.sh compares the
   # total against .github/coverage-baseline.txt.
   #
-  # The profile now comes from the `test-go` shards, each covering a disjoint set
-  # of packages, instead of a fourth full run of the suite. The gate runs on the
-  # un-raced suite on purpose: `-race` instruments every allocation, which is
-  # orthogonal to which statements execute.
+  # The profile comes from a dedicated full run rather than from the `test-go`
+  # shards, because `-coverpkg=./...` is load-bearing (upstream #1767): without
+  # it, the packages that import `internal/daemon` are compiled in two different
+  # configurations during one `go test ./...` (instrumented for
+  # cmd/9router-go's own test binary, plain for every other test binary that
+  # imports it), and the second link fails with a fingerprint mismatch.
+  # Instrumenting every package once makes all links share one configuration —
+  # and that same flag makes a per-shard profile no longer disjoint, so the
+  # shards cannot feed it. The gate still runs on the un-raced suite on purpose:
+  # `-race` instruments every allocation, which is orthogonal to which
+  # statements execute.
   coverage:
     name: Coverage
-    needs: test-go
+    needs: build-web
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
 
-      - name: Download shard profiles
+      # web/dist must exist before any Go package compiles (web/embed.go).
+      - name: Download web/dist artifact
         uses: actions/download-artifact@v4
         with:
-          pattern: coverage-shard-*
-          merge-multiple: true
+          name: web-dist
+          path: web/dist
 
-      # `go tool cover` needs the toolchain, not the module cache.
       - name: Set up Go
         uses: actions/setup-go@v5
         with:
           go-version: "1.27.4"
-          cache: false
+          cache: true
 
-      - name: Merge shard profiles
-        run: bash scripts/ci-merge-coverage.sh . coverage.out
+      - name: Test with coverage
+        run: go test -count=1 -covermode=atomic -coverpkg=./... -coverprofile=coverage.out ./...
 
       - name: Coverage gate
         run: bash scripts/coverage-gate.sh coverage.out

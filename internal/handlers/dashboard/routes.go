@@ -274,6 +274,7 @@ func RegisterRoutes(r chi.Router, h *DashboardHandler) {
 		r.Delete("/models/custom/*", h.HandleDeleteCustomModel)
 		r.Get("/models/disabled", h.HandleGetDisabledModels)
 		r.Put("/models/disabled/{provider}", h.HandleSaveDisabledModels)
+		r.Get("/models/inventory", h.HandleGetModelInventory)
 		r.Post("/models/auto-disable", h.HandleAutoDisableModels)
 		r.Get("/models/health", h.HandleGetModelHealth)
 		r.Put("/models/health", h.HandleSaveModelHealth)
@@ -322,6 +323,9 @@ func RegisterRoutes(r chi.Router, h *DashboardHandler) {
 		// route: chi matches in order, so a route added after it would be
 		// read as a connection id.
 		r.Get("/usage/api-keys", h.HandleGetUsageByAPIKey)
+		// AutoClaw credits. A static segment registered before the
+		// {connectionId} route for the same reason as api-keys above.
+		r.Get("/usage/autoclaw-credits", h.HandleGetAutoClawCredits)
 		r.Get("/usage/{connectionId}", h.HandleGetConnectionUsage)
 		// Codex reset credits. These sit one segment deeper than the
 		// per-connection usage route, so chi matches them without the static
