@@ -44,8 +44,21 @@ The default `GITHUB_TOKEN` is not enough: a PR it creates does not trigger
 The job refuses to publish while an open same-repo PR from a `sync/` branch
 exists, and re-checks that `origin/main` still matches the previewed base.
 
-Nothing merges to `main` automatically. Merge with a merge commit so upstream
-ancestry is preserved.
+Two refinements keep the loop useful instead of noisy:
+
+- **One PR, refreshed in place.** When the upstream tip moves while an
+  automation draft is open, the workflow rebuilds the same merge commit shape on
+  the current base and force-pushes to *that* branch, updating the title and
+  body. It never rewrites a manual `sync/*` PR; a manual sync suppresses
+  publication until it is merged or closed.
+- **Optional auto-merge.** `.github/workflows/upstream-sync-automerge.yml`
+  merges an automation PR with `--auto` once CI on its exact head has passed and
+  every branch rule is satisfied. It is off unless the repository variable
+  `UPSTREAM_SYNC_AUTO_MERGE=true` is set, and it skips a PR whose head moved past
+  the run it is reacting to.
+
+Nothing merges to `main` without that explicit opt-in. Merge with a merge commit
+so upstream ancestry is preserved.
 
 ## Release commits
 

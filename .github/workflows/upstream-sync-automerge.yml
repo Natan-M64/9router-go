@@ -1,0 +1,96 @@
+name: Upstream Sync Auto-merge
+
+# Opt-in: set the repository variable UPSTREAM_SYNC_AUTO_MERGE=true to let a
+# validated automation sync PR merge itself once CI on its exact head passes.
+# Off by default because merging upstream code without a human is a policy
+# decision, not a convenience.
+on:
+  workflow_run:
+    workflows: ["CI"]
+    types: [completed]
+  # A reviewer may mark the draft ready after CI already finished; without this
+  # trigger that successful run is long gone and the PR would never be merged.
+  pull_request:
+    types: [ready_for_review]
+
+permissions:
+  contents: write
+  pull-requests: write
+
+jobs:
+  merge:
+    if: >-
+      vars.UPSTREAM_SYNC_AUTO_MERGE == 'true' &&
+      github.repository == 'Natan-M64/9router-go' &&
+      ((github.event_name == 'workflow_run' &&
+        github.event.workflow_run.conclusion == 'success' &&
+        startsWith(github.event.workflow_run.head_branch, 'sync/upstream-automation/')) ||
+       (github.event_name == 'pull_request' &&
+        github.event.pull_request.draft == false &&
+        startsWith(github.event.pull_request.head.ref, 'sync/upstream-automation/') &&
+        github.event.pull_request.head.repo.full_name == github.repository))
+    runs-on: ubuntu-latest
+    steps:
+      - name: Merge the validated automation PR
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT: ${{ github.event_name }}
+          HEAD_BRANCH: ${{ github.event.workflow_run.head_branch }}
+          HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          PR_REF: ${{ github.event.pull_request.head.ref }}
+          PR_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+
+          if [[ $EVENT == workflow_run ]]; then
+            branch=$HEAD_BRANCH
+            expected_sha=$HEAD_SHA
+          else
+            branch=$PR_REF
+            expected_sha=$PR_SHA
+          fi
+
+          # Same-repository only: a fork PR can name its branch
+          # sync/upstream-automation/... too, and merging one would land code
+          # from outside this repository.
+          row=$(gh pr list --repo "$GITHUB_REPOSITORY" --state open --head "$branch" \
+            --json number,headRefOid,isDraft,isCrossRepository \
+            --jq '[.[] | select(.isCrossRepository == false)] | if length == 0 then "" else (.[0] | "\(.number) \(.headRefOid) \(.isDraft)") end')
+          if [[ -z $row ]]; then
+            printf 'No open same-repository PR for %s; nothing to merge.\n' "$branch"
+            exit 0
+          fi
+
+          read -r number head_sha draft <<< "$row"
+          if [[ -n ${PR_NUMBER:-} && $number != "$PR_NUMBER" ]]; then
+            printf 'PR #%s is not the automation PR for %s; skipping.\n' "$PR_NUMBER" "$branch"
+            exit 0
+          fi
+          if [[ $draft == true ]]; then
+            printf 'PR #%s is still a draft; leaving it for review.\n' "$number"
+            exit 0
+          fi
+          if [[ $head_sha != "$expected_sha" ]]; then
+            # A newer push superseded the run that just finished; its own CI
+            # will decide. Merging here would validate a commit nobody checked.
+            printf 'PR #%s moved past the validated commit; skipping.\n' "$number"
+            exit 0
+          fi
+
+          # On the ready_for_review path no fresh CI run exists, so require the
+          # checks recorded on this head to be finished and green. The
+          # workflow_run path already knows, and this is a no-op there.
+          pending=$(gh pr checks "$number" --repo "$GITHUB_REPOSITORY" --json state \
+            --jq '[.[] | select(.state == "FAILURE" or .state == "PENDING" or .state == "IN_PROGRESS" or .state == "QUEUED")] | length')
+          if [[ $pending != 0 ]]; then
+            printf 'PR #%s still has failing or pending checks; leaving it.\n' "$number"
+            exit 0
+          fi
+
+          # --auto merges only after every branch rule is satisfied (checks,
+          # resolved threads). A repo without auto-merge enabled, or a PR that
+          # still has requirements, is reported instead of failing the run.
+          if ! gh pr merge "$number" --repo "$GITHUB_REPOSITORY" --merge --auto; then
+            printf '::warning title=Upstream sync needs a human::PR #%s is validated but could not be auto-merged; merge it by hand.\n' "$number"
+          fi
