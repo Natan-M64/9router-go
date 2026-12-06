@@ -5,22 +5,14 @@
   // Claude throttling, provider/account filters, codex sort, expiring-first,
   // bulk turn off empty / on available, quota hide/show via settings,
   // and per-connection refresh/toggle/delete actions.
-  import { onMount } from 'svelte'
+  import { onMount, untrack } from 'svelte'
   import ClaudeCacheTtl from './quota/ClaudeCacheTtl.svelte'
   import {
     api,
-    type CodexResetCredit,
     type ConnectionUsageResponse,
-    type GLMResetCard,
     type MiniMaxCheckinResult,
     type ProviderConnection,
   } from '../api/client'
-  import {
-    getCodexResetCreditExpiryLabel,
-    getResetCreditConfirmation,
-    getResetCreditWindowTitle,
-    newResetCreditIdempotencyKey,
-  } from '../lib/codexResetCredit'
   import { formatPlanExpiry, getPlanBadge, planLabel } from '../lib/planBadge'
   import { PROVIDER_CATALOG } from '../lib/providers'
   import { copyToClipboard } from '../lib/clipboard'
@@ -33,10 +25,12 @@
   import { getIconPath } from './connections/types'
   import EditConnectionModal, { type ConnectionUpdate } from './connections/EditConnectionModal.svelte'
   import QuotaTable from './quota/QuotaTable.svelte'
+  import AutoClawCreditsCard from './analytics/AutoClawCreditsCard.svelte'
   import AutoPingScheduleModal, {
     type AutoPingSaveResult,
     type AutoPingSchedule,
   } from './quota/AutoPingScheduleModal.svelte'
+  import QuotaResetModals from './QuotaResetModals.svelte'
   import {
     ACCOUNT_FILTER_OPTIONS,
     ACCOUNT_PAGE_SIZE_MAX,
@@ -52,6 +46,7 @@
     filterQuotasByVisibility,
     getConnectionsEmptyMessage,
     getConnectionsPaginationSummary,
+    getConnectionLabel,
     getHiddenQuotaRows,
     groupConnectionsByProvider,
     getProviderOptions,
@@ -209,41 +204,30 @@
   let intervalTimer: ReturnType<typeof setInterval> | null = null
   let countdownTimer: ReturnType<typeof setInterval> | null = null
   let tickCount = 0
-  let initialLoadDone = false
+  let mounted = $state(false)
 
   // ─── Helpers ───────────────────────────────────────────────────────────────
 
-  // The controller of the quota cycle currently in flight, if any. Kept out of
-  // $state: it is a cancellation handle, not something the view renders, so
-  // putting it in the reactive graph would only add renders nobody reads.
+  // One controller covers both the connection list and its quota requests.
   let quotaCycleController: AbortController | null = null
 
-  // Runs one full pass over `targets`. Starting a pass supersedes any pass
-  // still running: its reads are aborted and its late answers are dropped, so
-  // a page change mid-refresh cannot leave rows blank or overwrite the new page.
   async function fetchQuotasFor(
     targets: QuotaFetchTarget[],
     visible: ProviderConnection[],
-    force = false,
+    force: boolean,
+    signal: AbortSignal,
   ): Promise<void> {
     quotaErrors = filterQuotaStateByConnections(quotaErrors, visible)
     quotaData = filterQuotaStateByConnections(quotaData, visible)
     quotaLoading = buildLoadingState(targets)
 
-    // Supersede the pass in flight before starting this one. Its reads are
-    // aborted, so the browser stops waiting on answers no row will use and the
-    // late ones can no longer overwrite the rows below.
-    quotaCycleController?.abort()
-    const controller = new AbortController()
-    quotaCycleController = controller
-
     await runQuotaFetchCycle<ConnectionUsageResponse>({
       targets,
-      signal: controller.signal,
+      signal,
       concurrency: QUOTA_FETCH_CONCURRENCY,
       force,
       fetch: (target, isForced) =>
-        api.getConnectionUsage(target.id, isForced, controller.signal),
+        api.getConnectionUsage(target.id, isForced, signal),
       onResult: (target, data) => {
         const quotaEntry: QuotaEntry = {
           quotas: parseQuotaData(target.provider, data),
@@ -263,10 +247,6 @@
         // not a failure worth showing on a row that is about to disappear.
         if (message.toLowerCase().includes('not found')) return
         quotaErrors = { ...quotaErrors, [target.id]: message || 'Failed to fetch quota' }
-      },
-      onComplete: () => {
-        if (quotaCycleController === controller) quotaCycleController = null
-        refreshingAll = false
       },
     })
   }
@@ -370,215 +350,23 @@
     return Number.isFinite(count) ? Math.max(0, count) : 0
   }
 
-  // Codex reset credits. The counter on the row only says how many are left;
-  // opening the chooser is what lists them, so the button costs nothing until
-  // it is used.
-  let resetCreditConn = $state<ProviderConnection | null>(null)
-  let resetCreditList = $state<CodexResetCredit[]>([])
-  let resetCreditSelected = $state('')
-  let resetCreditLoading = $state(false)
+  let resetRequest = $state<{ kind: 'codex' | 'glm'; conn: ProviderConnection | null; n: number }>({
+    kind: 'codex',
+    conn: null,
+    n: 0,
+  })
+
   let resetCreditConsuming = $state(false)
-  let resetCreditError = $state('')
-  // One key per open session, reused across a retry so a double submit or a
-  // retried request cannot redeem the same credit twice.
-  let resetCreditIdempotencyKey = $state('')
-  // availableCount drives the empty-state wording: a positive count with an
-  // empty list means the details could not be read, which is a different
-  // situation from having no credits at all.
-  let resetCreditCount = $state(0)
-  let resetCreditConfirming = $state(false)
-  let resetCreditPending = $state<CodexResetCredit | null>(null)
-
-  // GLM Reset Cards (Z.ai international). Mirrors the Codex reset credits flow.
-  let glmResetCardConn = $state<ProviderConnection | null>(null)
-  let glmResetCardList = $state<GLMResetCard[]>([])
-  let glmResetCardSelected = $state('')
-  let glmResetCardLoading = $state(false)
   let glmResetCardConsuming = $state(false)
-  let glmResetCardError = $state('')
-  let glmResetCardCount = $state(0)
-  let glmResetCardConfirming = $state(false)
-  let glmResetCardPending = $state<GLMResetCard | null>(null)
 
-  // Redeeming spends the credit for good, so the chooser is two-step: pick a
-  // credit, then confirm the irreversible action. Ported from OmniRoute's
-  // CodexResetCreditsModal.
-  function requestResetCredit(credit: CodexResetCredit) {
-    if (resetCreditConsuming) return
-    resetCreditPending = credit
-    resetCreditConfirming = true
-    resetCreditError = ''
+  function openResetCredits(conn: ProviderConnection) {
+    resetRequest = { kind: 'codex', conn, n: resetRequest.n + 1 }
   }
 
-  function backToResetCreditList() {
-    if (resetCreditConsuming) return
-    resetCreditConfirming = false
-    resetCreditPending = null
-    resetCreditError = ''
+  function openGlmResetCards(conn: ProviderConnection) {
+    resetRequest = { kind: 'glm', conn, n: resetRequest.n + 1 }
   }
 
-
-  function closeResetCredits() {
-    if (resetCreditConsuming) return
-    resetCreditConn = null
-    resetCreditList = []
-    resetCreditSelected = ''
-    resetCreditError = ''
-    resetCreditCount = 0
-    resetCreditConfirming = false
-    resetCreditPending = null
-    resetCreditIdempotencyKey = ''
-  }
-
-  async function openResetCredits(conn: ProviderConnection) {
-    resetCreditConn = conn
-    resetCreditList = []
-    resetCreditSelected = ''
-    resetCreditError = ''
-    resetCreditCount = 0
-    resetCreditConfirming = false
-    resetCreditPending = null
-    // Mint here, not at declare time: an empty key is not "no key", it is a
-    // key the server replaces with a fresh one per request, which is exactly
-    // the double-redeem this was meant to prevent. Every attempt within one
-    // open session then shares a key, so a retried or double-submitted confirm
-    // cannot spend a second credit.
-    resetCreditIdempotencyKey = newResetCreditIdempotencyKey()
-    resetCreditLoading = true
-    try {
-      const res = conn.provider === 'claude'
-        ? await api.listClaudeResetCredits(conn.id)
-        : await api.listCodexResetCredits(conn.id)
-      if (res?.error) {
-        resetCreditError = res.error
-        resetCreditList = []
-        return
-      }
-      resetCreditList = res?.credits ?? []
-      resetCreditCount = res?.availableCount ?? 0
-      // The server returns them soonest-expiry first, so the default choice is
-      // the one that frees the quota soonest.
-      resetCreditSelected = resetCreditList[0]?.selectionToken ?? ''
-    } catch (err) {
-      resetCreditError = err instanceof Error ? err.message : 'Failed to load reset credits.'
-    } finally {
-      resetCreditLoading = false
-    }
-  }
-
-  async function confirmResetCredit() {
-    const conn = resetCreditConn
-    const credit = resetCreditPending
-    // The token is carried from the confirm step, not the radio selection, so
-    // exactly the credit the warning was shown for is the one that gets spent.
-    // An empty key would let the server mint a fresh one per request, which is
-    // the double-spend this guard exists to prevent — refuse rather than send one.
-    if (!conn || !credit || resetCreditConsuming || !resetCreditIdempotencyKey) return
-    resetCreditConsuming = true
-    resetCreditError = ''
-    try {
-      const res = conn.provider === 'claude'
-        ? await api.consumeClaudeResetCredit(conn.id, credit.selectionToken, resetCreditIdempotencyKey)
-        : await api.consumeCodexResetCredit(conn.id, credit.selectionToken, resetCreditIdempotencyKey)
-      if (res?.error) {
-        resetCreditError = res.error
-        return
-      }
-      resetCreditConn = null
-      resetCreditList = []
-      resetCreditSelected = ''
-      // The quota windows are what the user reset, so re-read them rather than
-      // leaving a stale reading on screen.
-      await refreshProvider(conn.id, conn.provider)
-    } catch (err) {
-      resetCreditError = err instanceof Error ? err.message : 'Failed to redeem the reset credit.'
-    } finally {
-      resetCreditConsuming = false
-    }
-  }
-
-  // GLM Reset Cards handlers
-  function requestGlmResetCard(credit: GLMResetCard) {
-    if (glmResetCardConsuming) return
-    glmResetCardPending = credit
-    glmResetCardConfirming = true
-    glmResetCardError = ''
-  }
-
-  function backToGlmResetCardList() {
-    if (glmResetCardConsuming) return
-    glmResetCardConfirming = false
-    glmResetCardPending = null
-    glmResetCardError = ''
-  }
-
-  function closeGlmResetCards() {
-    if (glmResetCardConsuming) return
-    glmResetCardConn = null
-    glmResetCardList = []
-    glmResetCardSelected = ''
-    glmResetCardError = ''
-    glmResetCardCount = 0
-    glmResetCardConfirming = false
-    glmResetCardPending = null
-  }
-
-  async function openGlmResetCards(conn: ProviderConnection) {
-    glmResetCardConn = conn
-    glmResetCardList = []
-    glmResetCardSelected = ''
-    glmResetCardError = ''
-    glmResetCardCount = 0
-    glmResetCardConfirming = false
-    glmResetCardPending = null
-    glmResetCardLoading = true
-    try {
-      const res = await api.getGlmResetCards(conn.id)
-      if (res?.error) {
-        glmResetCardError = res.error
-        glmResetCardList = []
-        return
-      }
-      glmResetCardList = res?.cards ?? []
-      glmResetCardCount = res?.availableCount ?? 0
-      // The server returns them soonest-expiry first, so the default choice is
-      // the one that frees the quota soonest.
-      glmResetCardSelected = glmResetCardList[0]?.recordId ?? ''
-    } catch (err) {
-      glmResetCardError = err instanceof Error ? err.message : 'Failed to load GLM reset cards.'
-    } finally {
-      glmResetCardLoading = false
-    }
-  }
-
-  async function confirmGlmResetCard() {
-    const conn = glmResetCardConn
-    const credit = glmResetCardPending
-    if (!conn || !credit || glmResetCardConsuming) return
-    glmResetCardConsuming = true
-    glmResetCardError = ''
-    try {
-      const res = await api.redeemGlmResetCard(conn.id, { recordId: credit.recordId, type: credit.type })
-      if (res?.error) {
-        glmResetCardError = res.error
-        return
-      }
-      if (!res?.reset) {
-        glmResetCardError = res?.message || 'Failed to redeem the reset card.'
-        return
-      }
-      glmResetCardConn = null
-      glmResetCardList = []
-      glmResetCardSelected = ''
-      // The quota windows are what the user reset, so re-read them rather than
-      // leaving a stale reading on screen.
-      await refreshProvider(conn.id, conn.provider)
-    } catch (err) {
-      glmResetCardError = err instanceof Error ? err.message : 'Failed to redeem the GLM reset card.'
-    } finally {
-      glmResetCardConsuming = false
-    }
-  }
 
   async function toggleAutoPing(connId: string, provider: string, enabled: boolean) {
     const key = AUTO_PING_SETTINGS_KEYS[provider]
@@ -650,7 +438,7 @@
     if (!editingConnection) return
     await api.updateConnection(editingConnection.id, payload)
     editingConnection = null
-    await fetchConnections(page)
+    await loadQuotaPage()
   }
 
   function copyArn(text?: string, id?: string) {
@@ -679,12 +467,8 @@
   function isActiveConn(conn: ProviderConnection): boolean {
     return conn.isActive === 1
   }
-
-  function getConnectionLabel(conn: ProviderConnectionLike): string | null {
-    return conn.name?.trim() || conn.email?.trim() || conn.displayName?.trim() || null
-  }
   // ─── Data loading ──────────────────────────────────────────────────────────
-  async function fetchConnections(targetPage = page): Promise<ProviderConnection[]> {
+  async function fetchConnections(targetPage: number, signal: AbortSignal): Promise<ProviderConnection[]> {
     try {
       const params = new URLSearchParams({
         page: String(targetPage),
@@ -695,7 +479,8 @@
       if (providerFilter !== 'all') {
         params.set('provider', providerFilter)
       }
-      const data = await api.getProvidersClientPage(params.toString())
+      const data = await api.getProvidersClientPage(params.toString(), signal)
+      if (signal.aborted) return []
       const connectionList = data.connections || []
       connections = connectionList
       providerOptions = getProviderOptions(data.providerOptions)
@@ -704,6 +489,7 @@
       page = data.pagination?.page || targetPage
       return connectionList
     } catch (error) {
+      if (signal.aborted) return []
       console.error('Error fetching connections:', error)
       connections = []
       providerOptions = []
@@ -796,25 +582,47 @@
     }
   }
 
+  async function loadQuotaPage(
+    force = false,
+    shouldFetch?: (conn: ProviderConnection) => boolean,
+  ): Promise<void> {
+    quotaCycleController?.abort()
+    const controller = new AbortController()
+    quotaCycleController = controller
+    const { signal } = controller
+
+    try {
+      const visible = await fetchConnections(page, signal)
+      if (signal.aborted) return
+      // Seed rows from the persisted snapshot before the first read lands: the
+      // view unmounts on every tab switch, and the read that follows replaces
+      // the seeded rows immediately (fork behaviour, kept across the upstream
+      // refactor that moved the initial load into this helper).
+      hydrateQuotaCache(visible)
+      connectionsLoading = false
+      const targets = shouldFetch ? visible.filter(shouldFetch) : visible
+      await fetchQuotasFor(targets, visible, force, signal)
+    } catch (error) {
+      console.error('Error loading quota page:', error)
+    } finally {
+      if (quotaCycleController === controller) {
+        quotaCycleController = null
+        refreshingAll = false
+      }
+    }
+  }
+
   async function refreshAll(force = false): Promise<void> {
-    if (refreshingAll) return
+    if (refreshingAll || (!force && quotaCycleController)) return
     refreshingAll = true
     countdown = REFRESH_INTERVAL_MS / 1000
 
     // Throttle Claude: poll its quota every Nth auto-tick (manual force bypasses)
     const tick = ++tickCount
     const claudeEvery = Math.round(CLAUDE_REFRESH_INTERVAL_MS / REFRESH_INTERVAL_MS)
-    const shouldFetch = (conn: ProviderConnection) =>
-      force || conn.provider !== 'claude' || tick % claudeEvery === 0
-
-    try {
-      const visibleConnections = await fetchConnections(page)
-      hydrateQuotaCache(visibleConnections)
-      await fetchQuotasFor(visibleConnections.filter(shouldFetch), visibleConnections, force)
-    } catch (error) {
-      console.error('Error refreshing all providers:', error)
-      refreshingAll = false
-    }
+    await loadQuotaPage(force, (conn) =>
+      force || conn.provider !== 'claude' || tick % claudeEvery === 0,
+    )
   }
 
   // ─── Connection actions ────────────────────────────────────────────────────
@@ -833,7 +641,7 @@
         }
       }
       // Reconcile page after delete (stay on page or move back if empty)
-      await fetchConnections(page)
+      await loadQuotaPage()
     } catch (error) {
       console.error('Error deleting connection:', error)
     } finally {
@@ -1023,29 +831,25 @@
     return () => stopTimers()
   })
 
-  // Refetch connections when pagination/filter inputs change (skip first run;
-  // the initial load happens in onMount)
+  // Like upstream, load quotas for the visible accounts on mount and whenever
+  // pagination or filters change.
   $effect(() => {
+    if (!mounted) return
     void page
     void pageSize
     void accountFilter
     void providerFilter
-    if (!initialLoadDone) return
-    void fetchConnections(page)
+    untrack(() => {
+      void loadQuotaPage()
+    })
   })
-
-  onMount(() => {
-    // Seed from props to avoid a flash of empty state
-    if (initialConns.length > 0 && connections.length === 0) {
-      connections = initialConns
-    }
 
   // A filter is not navigation, so the URL is rewritten rather than pushed:
   // the back button must not walk through every provider the operator clicked
   // through. 'all' removes the parameter instead of pinning it.
   $effect(() => {
     void providerFilter
-    if (!initialLoadDone || typeof window === 'undefined') return
+    if (!mounted) return
     const url = new URL(window.location.href)
     if (providerFilter && providerFilter !== 'all') {
       url.searchParams.set('provider', providerFilter)
@@ -1060,11 +864,17 @@
   // An unknown provider yields an empty list and an empty dropdown, so the
   // deep link is released once the real option list is known.
   $effect(() => {
-    if (!initialLoadDone || providerFilter === 'all') return
+    if (!mounted || providerFilter === 'all') return
     if (providerOptions.length === 0) return
     if (providerOptions.includes(providerFilter)) return
     providerFilter = 'all'
   })
+
+  onMount(() => {
+    // Seed from props to avoid a flash of empty state
+    if (initialConns.length > 0 && connections.length === 0) {
+      connections = initialConns
+    }
 
     // A ?provider= deep link must survive a reload and be shareable, so the
     // filter starts from the URL rather than always 'all'. An unknown value is
@@ -1103,16 +913,8 @@
       })
       .catch(() => {})
 
-    // Initial data load
-    void (async () => {
-      connectionsLoading = true
-      const visibleConnections = await fetchConnections(page)
-      connectionsLoading = false
-      initialLoadDone = true
-      hydrateQuotaCache(visibleConnections)
-      await fetchQuotasFor(visibleConnections, visibleConnections)
-      void loadMiniMaxCheckins()
-    })()
+    mounted = true
+    void loadMiniMaxCheckins()
 
     // Pause auto-refresh when tab hidden (Page Visibility API)
     function handleVisibilityChange(): void {
@@ -1146,6 +948,7 @@
     window.addEventListener('scroll', repositionProviderPanel, true)
 
     return () => {
+      quotaCycleController?.abort()
       stopTimers()
       document.removeEventListener('visibilitychange', handleVisibilityChange)
       document.removeEventListener('click', handleDocClick)
@@ -1843,6 +1646,10 @@
       </div>
     </div>
   {/if}
+  <!-- AutoClaw credits: the desktop agent's Zai account points, from the local
+       snapshot. Renders nothing when the snapshot is absent, so a host without
+       AutoClaw never sees a broken panel. -->
+  <AutoClawCreditsCard />
 </div>
 
 {#if editingConnection}
@@ -1870,269 +1677,9 @@
   />
 {/if}
 
-{#if resetCreditConn}
-  <div class="fixed inset-0 z-50 flex items-center justify-center p-4">
-    <div
-      class="absolute inset-0 bg-black/50 backdrop-blur-[2px]"
-      onclick={closeResetCredits}
-      role="presentation"
-    ></div>
-    <div class="relative w-full max-w-md bg-surface border border-border-subtle rounded-[14px] shadow-[var(--shadow-elev)] p-6">
-      <div class="flex items-center justify-between pb-3 border-b border-border-subtle mb-4">
-        <h2 class="text-lg font-semibold text-text-main">Redeem a {resetCreditConn?.provider === 'claude' ? 'Claude' : 'Codex'} reset credit</h2>
-        <button
-          type="button"
-          onclick={closeResetCredits}
-          disabled={resetCreditConsuming}
-          class="text-text-muted hover:text-text-main transition-colors disabled:opacity-50 cursor-pointer"
-          aria-label="Close"
-        >
-          <span class="material-symbols-outlined">close</span>
-        </button>
-      </div>
-
-      {#if resetCreditConfirming && resetCreditPending}
-        <div class="rounded-lg border border-amber-500/30 bg-amber-500/10 p-4">
-          <div class="flex items-start gap-3">
-            <span class="material-symbols-outlined text-amber-500">warning</span>
-            <div class="min-w-0">
-              <p class="font-semibold text-text-main">Redeem this reset credit?</p>
-              <p class="mt-1 text-sm text-text-muted">{getResetCreditConfirmation(resetCreditPending)}</p>
-            </div>
-          </div>
-        </div>
-        <div class="mt-3 rounded-lg border border-border-subtle px-3 py-2.5">
-          <p class="text-sm font-medium text-text-main">{getResetCreditWindowTitle(resetCreditPending)}</p>
-          {#if getCodexResetCreditExpiryLabel(resetCreditPending.expiresAt).relative}
-            <p class="mt-0.5 text-[11px] text-text-muted">
-              Expires in {getCodexResetCreditExpiryLabel(resetCreditPending.expiresAt).relative}
-            </p>
-          {/if}
-        </div>
-        {#if resetCreditError}
-          <p class="mt-3 text-xs text-red-500">{resetCreditError}</p>
-        {/if}
-      {:else}
-      <p class="text-xs text-text-muted mb-4">
-        Redeeming a credit resets the {resetCreditConn?.provider === 'claude' ? 'Claude' : 'Codex'} usage window immediately instead of waiting for the
-        countdown to run out.
-      </p>
-
-      {#if resetCreditLoading}
-        <p class="text-sm text-text-muted py-4 text-center">Loading reset credits…</p>
-      {:else if resetCreditError && resetCreditList.length === 0}
-        <p class="text-sm text-red-500 py-4 text-center">{resetCreditError}</p>
-      {:else if resetCreditList.length === 0 && resetCreditCount > 0}
-        <p class="text-sm text-text-muted py-4 text-center">
-          Credit details are currently unavailable. Refresh and try again.
-        </p>
-      {:else if resetCreditList.length === 0}
-        <p class="text-sm text-text-muted py-4 text-center">No reset credits are available on this account.</p>
-      {:else}
-        <div class="space-y-2 max-h-64 overflow-y-auto">
-          {#each resetCreditList as credit, index (credit.selectionToken)}
-            <div
-              class="flex flex-col gap-3 rounded-lg border px-3 py-2.5 sm:flex-row sm:items-center {resetCreditSelected ===
-              credit.selectionToken
-                ? 'border-primary/40 bg-primary/5'
-                : 'border-border-subtle'}"
-            >
-              <span class="min-w-0 flex-1">
-                <span class="block text-sm font-medium text-text-main">
-                  {getResetCreditWindowTitle(credit)}
-                  {#if index === 0}
-                    <span class="ml-1 text-[10px] font-semibold text-primary">recommended</span>
-                  {/if}
-                </span>
-                {#if getCodexResetCreditExpiryLabel(credit.expiresAt).relative}
-                  <span class="block text-[11px] text-text-muted">
-                    Expires in {getCodexResetCreditExpiryLabel(credit.expiresAt).relative} · {getCodexResetCreditExpiryLabel(credit.expiresAt).absolute}
-                  </span>
-                {:else}
-                  <span class="block text-[11px] text-text-muted">No expiry date</span>
-                {/if}
-                {#if credit.description}
-                  <span class="block text-[11px] text-text-subtle mt-0.5">{credit.description}</span>
-                {/if}
-              </span>
-              <button
-                type="button"
-                onclick={() => requestResetCredit(credit)}
-                disabled={resetCreditConsuming}
-                class="shrink-0 px-2.5 py-1.5 rounded-lg bg-primary text-[11px] font-semibold text-white hover:bg-primary-hover transition-colors disabled:opacity-50 cursor-pointer"
-              >
-                Redeem
-              </button>
-            </div>
-          {/each}
-        </div>
-
-        {#if resetCreditError}
-          <p class="mt-3 text-xs text-red-500">{resetCreditError}</p>
-        {/if}
-      {/if}
-      {/if}
-
-      <div class="flex justify-end gap-2 mt-5">
-        {#if resetCreditConfirming && resetCreditPending}
-          <button
-            type="button"
-            onclick={backToResetCreditList}
-            disabled={resetCreditConsuming}
-            class="px-3 py-2 rounded-lg border border-border text-xs font-semibold text-text-main hover:bg-surface-2 transition-colors disabled:opacity-50 cursor-pointer"
-          >
-            Back
-          </button>
-          <button
-            type="button"
-            onclick={confirmResetCredit}
-            disabled={resetCreditConsuming}
-            class="px-3 py-2 rounded-lg bg-primary text-xs font-semibold text-white hover:bg-primary-hover transition-colors disabled:opacity-50 cursor-pointer"
-          >
-            {resetCreditConsuming ? 'Redeeming…' : 'Redeem credit'}
-          </button>
-        {:else}
-          <button
-            type="button"
-            onclick={closeResetCredits}
-            disabled={resetCreditConsuming}
-            class="px-3 py-2 rounded-lg border border-border text-xs font-semibold text-text-main hover:bg-surface-2 transition-colors disabled:opacity-50 cursor-pointer"
-          >
-            Close
-          </button>
-        {/if}
-      </div>
-    </div>
-  </div>
-{/if}
-
-{#if glmResetCardConn}
-  <div class="fixed inset-0 z-50 flex items-center justify-center p-4">
-    <div
-      class="absolute inset-0 bg-black/50 backdrop-blur-[2px]"
-      onclick={closeGlmResetCards}
-      role="presentation"
-    ></div>
-    <div class="relative w-full max-w-md bg-surface border border-border-subtle rounded-[14px] shadow-[var(--shadow-elev)] p-6">
-      <div class="flex items-center justify-between pb-3 border-b border-border-subtle mb-4">
-        <h2 class="text-lg font-semibold text-text-main">Redeem a GLM reset card</h2>
-        <button
-          type="button"
-          onclick={closeGlmResetCards}
-          disabled={glmResetCardConsuming}
-          class="text-text-muted hover:text-text-main transition-colors disabled:opacity-50 cursor-pointer"
-          aria-label="Close"
-        >
-          <span class="material-symbols-outlined">close</span>
-        </button>
-      </div>
-
-      {#if glmResetCardConfirming && glmResetCardPending}
-        <div class="rounded-lg border border-amber-500/30 bg-amber-500/10 p-4">
-          <div class="flex items-start gap-3">
-            <span class="material-symbols-outlined text-amber-500">warning</span>
-            <div class="min-w-0">
-              <p class="font-semibold text-text-main">Redeem this reset card?</p>
-              <p class="mt-1 text-sm text-text-muted">
-                This will immediately reset your GLM quota window. The card will be consumed permanently.
-              </p>
-            </div>
-          </div>
-        </div>
-        <div class="mt-3 rounded-lg border border-border-subtle px-3 py-2.5">
-          <p class="text-sm font-medium text-text-main">
-            {glmResetCardPending.type === 'FIVE_HOUR' ? '5-Hour Reset' : 'Weekly Reset'}
-          </p>
-          <p class="mt-0.5 text-[11px] text-text-muted">
-            Expires {new Date(glmResetCardPending.expiresAt).toLocaleString()}
-          </p>
-        </div>
-        {#if glmResetCardError}
-          <p class="mt-3 text-xs text-red-500">{glmResetCardError}</p>
-        {/if}
-      {:else}
-      <p class="text-xs text-text-muted mb-4">
-        Redeeming a card resets the GLM usage window immediately instead of waiting for the
-        countdown to run out. FIVE_HOUR cards reset the 5-hour window; WEEK cards reset the weekly quota.
-      </p>
-
-      {#if glmResetCardLoading}
-        <p class="text-sm text-text-muted py-4 text-center">Loading reset cards…</p>
-      {:else if glmResetCardError && glmResetCardList.length === 0}
-        <p class="text-sm text-red-500 py-4 text-center">{glmResetCardError}</p>
-      {:else if glmResetCardList.length === 0 && glmResetCardCount > 0}
-        <p class="text-sm text-text-muted py-4 text-center">
-          Card details are currently unavailable. Refresh and try again.
-        </p>
-      {:else if glmResetCardList.length === 0}
-        <p class="text-sm text-text-muted py-4 text-center">No reset cards are available on this account.</p>
-      {:else}
-        <div class="space-y-2 max-h-64 overflow-y-auto">
-          {#each glmResetCardList as credit, index (credit.recordId)}
-            <div
-              class="flex flex-col gap-3 rounded-lg border px-3 py-2.5 sm:flex-row sm:items-center {glmResetCardSelected ===
-              credit.recordId
-                ? 'border-primary/40 bg-primary/5'
-                : 'border-border-subtle'}"
-            >
-              <span class="min-w-0 flex-1">
-                <span class="block text-sm font-medium text-text-main">
-                  {credit.type === 'FIVE_HOUR' ? '5-Hour Reset' : 'Weekly Reset'}
-                  {#if index === 0}
-                    <span class="ml-1 text-[10px] font-semibold text-primary">recommended</span>
-                  {/if}
-                </span>
-                <span class="block text-[11px] text-text-muted">
-                  Expires {new Date(credit.expiresAt).toLocaleString()}
-                </span>
-              </span>
-              <button
-                type="button"
-                onclick={() => requestGlmResetCard(credit)}
-                disabled={glmResetCardConsuming}
-                class="shrink-0 px-2.5 py-1.5 rounded-lg bg-primary text-[11px] font-semibold text-white hover:bg-primary-hover transition-colors disabled:opacity-50 cursor-pointer"
-              >
-                Redeem
-              </button>
-            </div>
-          {/each}
-        </div>
-
-        {#if glmResetCardError}
-          <p class="mt-3 text-xs text-red-500">{glmResetCardError}</p>
-        {/if}
-      {/if}
-      {/if}
-
-      <div class="flex justify-end gap-2 mt-5">
-        {#if glmResetCardConfirming && glmResetCardPending}
-          <button
-            type="button"
-            onclick={backToGlmResetCardList}
-            disabled={glmResetCardConsuming}
-            class="px-3 py-2 rounded-lg border border-border text-xs font-semibold text-text-main hover:bg-surface-2 transition-colors disabled:opacity-50 cursor-pointer"
-          >
-            Back
-          </button>
-          <button
-            type="button"
-            onclick={confirmGlmResetCard}
-            disabled={glmResetCardConsuming}
-            class="px-3 py-2 rounded-lg bg-primary text-xs font-semibold text-white hover:bg-primary-hover transition-colors disabled:opacity-50 cursor-pointer"
-          >
-            {glmResetCardConsuming ? 'Redeeming…' : 'Redeem card'}
-          </button>
-        {:else}
-          <button
-            type="button"
-            onclick={closeGlmResetCards}
-            disabled={glmResetCardConsuming}
-            class="px-3 py-2 rounded-lg border border-border text-xs font-semibold text-text-main hover:bg-surface-2 transition-colors disabled:opacity-50 cursor-pointer"
-          >
-            Close
-          </button>
-        {/if}
-      </div>
-    </div>
-  </div>
-{/if}
+<QuotaResetModals
+  request={resetRequest}
+  onQuotaRefresh={refreshProvider}
+  bind:resetCreditConsuming
+  bind:glmResetCardConsuming
+/>
