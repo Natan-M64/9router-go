@@ -1,7 +1,7 @@
 # Status
 
 Updated 2026-12-01 · Fork `Natan-M64/9router-go` (upstream `luqman-v1/9router-go` / `decolua/9router`)
-Current milestone: **upstream sync 24** ([PR #19](https://github.com/Natan-M64/9router-go/pull/19), `sync/upstream-24`) — 229 upstream commits through `6ccaeb60`. OpenWrt follows upstream and was removed (package, LuCI, opkg feed, VM workflow); fork features were ported onto the new split modules. Coverage moved back to a dedicated job with `-coverpkg=./...` (upstream #1767). Next: CI on #19, then the fork-sync automation follow-up.
+Current milestone: **upstream sync 25** ([PR #21](https://github.com/Natan-M64/9router-go/pull/21), `sync/upstream-25`) — five refactor commits through `f2189094`, porting the per-IP fixes onto the split rate limiter. Sync automation #20 is live: one PR refreshed in place per upstream tip, and opt-in auto-merge (`UPSTREAM_SYNC_AUTO_MERGE=true`) that still requires every branch rule.
 
 Fork sync automation is live on `main` in `.github/workflows/upstream-fork-sync.yml`; see [upstream-sync.md](upstream-sync.md) for statuses, guards, publication opt-in (manual `publish` or `UPSTREAM_SYNC_PUBLISH=true`), token scopes, and the release-commit procedure. Guards stop with a warning instead of a red run, publication is gated on `status=ready`, open `sync/*` PRs suppress duplicates, and nothing merges to `main` automatically. The publication path is proven: the PAT-created drafts (#8, #9, #11, #12) triggered their own PR CI, and the conflict guard stopped the `0dfe6347` sync instead of publishing it.
 
