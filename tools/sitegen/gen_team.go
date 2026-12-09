@@ -265,16 +265,15 @@ func generateTeam(repo string) error {
 		}
 		if len(bots) > 1 {
 			tail += strings.Join(list, ", ") +
-				" appear in the repository's commit history. The GitHub API reports" +
-				" those accounts' type as `Bot`: they compress images and keep the" +
-				" dependency graph current, and are not people, so they are not" +
-				" listed among the contributors.\n"
+				" appear in the repository's commit history. They are automation" +
+				" accounts, not people: they compress images and keep the dependency" +
+				" graph current, so they are not listed among the contributors.\n"
 		} else {
 			tail += strings.Join(list, ", ") +
-				" appears in the repository's commit history. The GitHub API reports" +
-				" that account's type as `Bot`: it compresses images and keeps the" +
-				" dependency graph current, and is not a person, so it is not" +
-				" listed among the contributors.\n"
+				" appears in the repository's commit history. It is an automation" +
+				" account, not a person: it compresses images and keeps the" +
+				" dependency graph current, so it is not listed among the" +
+				" contributors.\n"
 		}
 	} else {
 		tail += "No bot accounts appear in the commit history.\n"
