@@ -203,13 +203,6 @@ score.
   </div>
 
   <div class="contrib-card">
-    <img src="https://avatars.githubusercontent.com/u/31427850?v=4&s=200" alt="Imgbot" loading="lazy" decoding="async" width="64" height="64" />
-    <p class="contrib-name"><a href="https://github.com/ImgBotApp">Imgbot</a></p>
-    <p class="contrib-login">@ImgBotApp</p>
-    <p class="contrib-count">1 commit</p>
-  </div>
-
-  <div class="contrib-card">
     <img src="https://avatars.githubusercontent.com/u/48348791?v=4&s=200" alt="Aldy" loading="lazy" decoding="async" width="64" height="64" />
     <p class="contrib-name"><a href="https://github.com/Xractz">Aldy</a></p>
     <p class="contrib-login">@Xractz</p>
@@ -284,4 +277,4 @@ score.
 
 ## Not listed
 
-`github-actions[bot]`, `imgbot[bot]` appear in the repository's commit history. The GitHub API reports those accounts' type as `Bot`: they compress images and keep the dependency graph current, and are not people, so they are not listed among the contributors.
+`ImgBotApp`, `github-actions[bot]`, `imgbot[bot]` appear in the repository's commit history. The GitHub API reports those accounts' type as `Bot`: they compress images and keep the dependency graph current, and are not people, so they are not listed among the contributors.
