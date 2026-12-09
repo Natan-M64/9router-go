@@ -1118,7 +1118,7 @@ func shouldSanitizeOpenAITools(provider string, cfg *providers.ProviderConfig) b
 	if cfg != nil && cfg.IsGeminiOpenAICompat() {
 		return true
 	}
-	if provider == "codex" || provider == "openai" || strings.HasPrefix(provider, "openai-") {
+	if provider == "codex" || provider == "openai" || provider == "azure" || provider == "azure-openai" || strings.HasPrefix(provider, "openai-") {
 		return false
 	}
 	if cfg != nil && cfg.Format == "openai-responses" {

@@ -26,6 +26,12 @@ func TestShouldSanitizeOpenAITools(t *testing.T) {
 			want:     false,
 		},
 		{
+			name:     "azure built-in provider skips Gemini sanitization",
+			provider: "azure",
+			cfg:      &providers.ProviderConfig{Format: ""},
+			want:     false,
+		},
+		{
 			name:     "openai-responses format skips Gemini sanitization",
 			provider: "azure-openai",
 			cfg:      &providers.ProviderConfig{Format: "openai-responses"},
