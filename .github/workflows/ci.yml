@@ -275,6 +275,14 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: Cache Bun dependencies
+        uses: actions/cache@v4
+        with:
+          path: ~/.bun/install/cache
+          key: bun-${{ runner.os }}-${{ hashFiles('web/bun.lock') }}
+          restore-keys: |
+            bun-${{ runner.os }}-
+
       - name: Set up Bun
         uses: oven-sh/setup-bun@v2
         with:
@@ -360,6 +368,14 @@ jobs:
           name: web-dist
           path: web/dist
 
+      - name: Cache Bun dependencies
+        uses: actions/cache@v4
+        with:
+          path: ~/.bun/install/cache
+          key: bun-${{ runner.os }}-${{ hashFiles('web/bun.lock') }}
+          restore-keys: |
+            bun-${{ runner.os }}-
+
       - name: Set up Bun
         uses: oven-sh/setup-bun@v2
         with:
@@ -393,6 +409,13 @@ jobs:
           }
           go version -m 9router-go | grep -- '-pgo='
 
+      - name: Cache Playwright Chromium
+        id: playwright-cache
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-${{ hashFiles('web/bun.lock') }}
+
       - name: Install Chromium
         working-directory: web
         run: |
@@ -402,7 +425,9 @@ jobs:
           # infrastructure rather than a code change. The ubuntu-latest image
           # already ships Chromium's runtime libraries, so install the browser
           # directly and treat the apt pass as best-effort.
-          bunx playwright install chromium
+          if [ "${{ steps.playwright-cache.outputs.cache-hit }}" != "true" ]; then
+            bunx playwright install chromium
+          fi
           bunx playwright install-deps chromium || true
 
       - name: Dashboard E2E
@@ -666,6 +691,14 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+
+      - name: Cache Bun dependencies
+        uses: actions/cache@v4
+        with:
+          path: ~/.bun/install/cache
+          key: bun-${{ runner.os }}-${{ hashFiles('web/bun.lock') }}
+          restore-keys: |
+            bun-${{ runner.os }}-
 
       # web/dist is embedded into every one of the release binaries.
       - name: Set up Bun
