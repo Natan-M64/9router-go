@@ -1,7 +1,7 @@
 # Status
 
 Updated 2026-12-01 · Fork `Natan-M64/9router-go` (upstream `luqman-v1/9router-go` / `decolua/9router`)
-Current milestone: **upstream sync 25** ([PR #21](https://github.com/Natan-M64/9router-go/pull/21), `sync/upstream-25`) — five refactor commits through `f2189094`, porting the per-IP fixes onto the split rate limiter. Sync automation #20 is live: one PR refreshed in place per upstream tip, and opt-in auto-merge (`UPSTREAM_SYNC_AUTO_MERGE=true`) that still requires every branch rule.
+Current milestone: **upstream sync 26** ([PR #28](https://github.com/Natan-M64/9router-go/pull/28), `sync/upstream-26`) — 140 upstream commits through `093e17a0`, with the fork's jailbreak keyword switch, atomic project-id write and quota cache seeding re-ported onto upstream's split files. The stale automation draft #25 was closed. Next: merge #28, then let the 12-hour ticks refresh in place.
 
 Fork sync automation is live on `main` in `.github/workflows/upstream-fork-sync.yml`; see [upstream-sync.md](upstream-sync.md) for statuses, guards, publication opt-in (manual `publish` or `UPSTREAM_SYNC_PUBLISH=true`), token scopes, and the release-commit procedure. Guards stop with a warning instead of a red run, publication is gated on `status=ready`, open `sync/*` PRs suppress duplicates, and nothing merges to `main` automatically. The publication path is proven: the PAT-created drafts (#8, #9, #11, #12) triggered their own PR CI, and the conflict guard stopped the `0dfe6347` sync instead of publishing it.
 
