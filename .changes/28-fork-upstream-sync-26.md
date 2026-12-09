@@ -13,3 +13,11 @@
 - Verified: `go build`, `go vet`, `go test -count=1 ./...` (11,329 passing in 88
   packages), the integration suite, `bun test src scripts` (1,215), the svelte
   ratchet (0 errors), the plan-badge/codex-order e2e and `actionlint`.
+- Restored the 25 `.changes` fragments the upstream release fold deleted, so the
+  entries stay visible in `GET /api/changelog` even though the fork keeps its own
+  `CHANGELOG.md`.
+- Security: `RunWebFetch` (model-issued web tool) now applies the same preflight
+  as `HandleWebFetch` — http(s) only and no private/link-local target — with a
+  negative test covering loopback, the metadata IP and `file://`. Without it a
+  prompt-injected model could reach the gateway itself while
+  `ALLOW_PRIVATE_NETWORKING` is on.

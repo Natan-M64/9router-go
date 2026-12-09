@@ -6,6 +6,7 @@ import (
 	json "encoding/json/v2"
 	"fmt"
 	"net/http"
+	"net/url"
 	"strings"
 
 	"9router/proxy/internal/handlerutil"
@@ -65,12 +66,23 @@ func (h *MediaHandler) RunWebSearch(ctx context.Context, query string) (string, 
 }
 
 // RunWebFetch executes one fetch for a model-issued web tool call.
-func (h *MediaHandler) RunWebFetch(ctx context.Context, url string) (string, error) {
-	url = strings.TrimSpace(url)
-	if url == "" {
+func (h *MediaHandler) RunWebFetch(ctx context.Context, rawURL string) (string, error) {
+	rawURL = strings.TrimSpace(rawURL)
+	if rawURL == "" {
 		return "", fmt.Errorf("web fetch: empty url")
 	}
-	body, err := json.Marshal(map[string]any{"url": url, "format": "markdown"})
+	// The same preflight HandleWebFetch applies: a model-issued fetch is still
+	// a fetch on the caller's behalf, and with ALLOW_PRIVATE_NETWORKING on the
+	// socket-level guard is skipped, so this check is the boundary against a
+	// prompt-injected model reaching loopback, link-local or file:// URLs.
+	parsed, err := url.Parse(rawURL)
+	if err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") {
+		return "", fmt.Errorf("web fetch: invalid url")
+	}
+	if targetPrivate(ctx, parsed.Hostname()) {
+		return "", fmt.Errorf("web fetch: private address blocked by SSRF protection")
+	}
+	body, err := json.Marshal(map[string]any{"url": rawURL, "format": "markdown"})
 	if err != nil {
 		return "", fmt.Errorf("web fetch: %w", err)
 	}
