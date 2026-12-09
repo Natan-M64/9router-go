@@ -35,6 +35,12 @@ func SetupRoutes(r interface {
 }, repo *db.Repo, ts *TokenSaverConfig) *chat.ChatHandler {
 	chatH := chat.NewChatHandler(repo, ts)
 	mediaH := media.NewMediaHandler(repo, ts, chatH)
+	// The hosted-web loop executes model-issued search/fetch calls through the
+	// very lanes a client would call. Wired here, the only place both handlers
+	// exist, and left nil when construction fails so the loop degrades to a
+	// tool error instead of a dead turn.
+	chatH.WebSearch = mediaH.RunWebSearch
+	chatH.WebFetch = mediaH.RunWebFetch
 	oauthH := oauth.NewOAuthHandler(repo)
 
 	dashH := dashboard.NewDashboardHandler(repo, ts)
@@ -335,6 +341,14 @@ func SetupDashboardRoutes(r chi.Router, repo *db.Repo, chatH *chat.ChatHandler) 
 	r.Delete("/api/cache/entries", dashH.HandleDeleteCacheEntry)
 	r.Post("/api/cache/semantic/invalidate", dashH.HandleInvalidateSemanticCache)
 
+	// Blocked IPs blacklist management. Registered here (the real server's
+	// dashboard group, under RequireDashboardAuth + always-protected gate) as
+	// well as in dashboard.RegisterRoutes (tests-only): a route added to that
+	// table alone 404s on a production boot.
+	r.Get("/api/blocked-ips", dashH.HandleListBlockedIPs)
+	r.Post("/api/blocked-ips", dashH.HandleBlockIP)
+	r.Delete("/api/blocked-ips", dashH.HandleUnblockIP)
+
 	// Compression Analytics
 	r.Get("/api/analytics/compression", dashH.HandleGetCompressionAnalytics)
 
@@ -363,6 +377,8 @@ func SetupDashboardRoutes(r chi.Router, repo *db.Repo, chatH *chat.ChatHandler) 
 	r.Get("/api/jailbreak/models", dashH.HandleListJailbreakModels)
 	r.Get("/api/jailbreak/models/catalog", dashH.HandleJailbreakModelCatalog)
 	r.Put("/api/jailbreak/models", dashH.HandleSetJailbreakModel)
+	r.Get("/api/jailbreak/keywords", dashH.HandleGetJailbreakKeywords)
+	r.Put("/api/jailbreak/keywords", dashH.HandlePutJailbreakKeywords)
 	r.Put("/api/jailbreak/keys/model", dashH.HandleSetJailbreakKeyModel)
 	r.Delete("/api/jailbreak/keys/model", dashH.HandleDeleteJailbreakKeyModel)
 	r.Get("/api/jailbreak/keys/bindings", dashH.HandleListJailbreakKeyBindings)
