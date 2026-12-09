@@ -40,6 +40,11 @@ needs_review() {
   exit 0
 }
 
+# Emitted before any guard: a `needs_review` run still needs base to tell a draft
+# built on the current main from a superseded one.
+output base "$base"
+output upstream "$upstream"
+
 report "Fork base: $base; upstream tip: $upstream."
 if git merge-base --is-ancestor "$upstream" "$base"; then
   report 'Already synchronized.'

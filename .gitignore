@@ -114,3 +114,6 @@ deploy/docker-compose.override.yml
 # Python bytecode
 __pycache__/
 *.pyc
+
+# Built by `go build ./tools/sitegen` at the repo root
+/sitegen
