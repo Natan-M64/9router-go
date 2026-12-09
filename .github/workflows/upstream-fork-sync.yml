@@ -43,6 +43,40 @@ jobs:
           bash scripts/upstream-sync-preview.sh HEAD FETCH_HEAD
 
       # Use a separate, repository-scoped credential so the draft can trigger PR CI.
+      # A draft whose base moved is stale: the preview against today's main
+      # conflicts, so it cannot be refreshed and it blocks the next publish
+      # through the dedupe rule. Without this it sits open indefinitely (#25 did
+      # exactly that for three days). Only automation branches are closed, and
+      # only when their base is behind the current main — a draft whose base is
+      # current is left for the human who is reviewing it.
+      - name: Close a superseded automation draft
+        if: >-
+          steps.preview.outputs.status == 'needs_review' &&
+          vars.UPSTREAM_SYNC_PUBLISH == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.UPSTREAM_SYNC_TOKEN }}
+          BASE: ${{ steps.preview.outputs.base }}
+        run: |
+          if [[ -z ${GH_TOKEN:-} ]]; then
+            printf 'No UPSTREAM_SYNC_TOKEN; leaving any open draft alone.\n'
+            exit 0
+          fi
+
+          open=$(gh pr list --repo "$GITHUB_REPOSITORY" --base main --state open --limit 100 \
+            --json number,headRefName,isCrossRepository,baseRefOid \
+            --jq '.[] | select(.isCrossRepository == false and (.headRefName | startswith("sync/upstream-automation/"))) | "\(.number) \(.baseRefOid)"')
+
+          while read -r number base_oid; do
+            [[ -n $number ]] || continue
+            if [[ $base_oid == "$BASE" ]]; then
+              printf 'Draft #%s is based on current main; leaving it for review.\n' "$number"
+              continue
+            fi
+            gh pr comment "$number" --repo "$GITHUB_REPOSITORY" --body "Closing as superseded: this draft was built on \`${base_oid:0:12}\`, \`main\` has moved to \`${BASE:0:12}\`, and a merge against the current upstream tip conflicts. The conflicting paths are listed in the run summary at ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}. Resolve that merge by hand and open a fresh sync PR."
+            gh pr close "$number" --repo "$GITHUB_REPOSITORY"
+            printf 'Closed superseded draft #%s (base %s).\n' "$number" "${base_oid:0:12}"
+          done <<< "$open"
+
       - name: Publish or refresh the sync PR
         if: >-
           steps.preview.outputs.status == 'ready' &&

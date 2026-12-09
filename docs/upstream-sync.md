@@ -51,6 +51,10 @@ Two refinements keep the loop useful instead of noisy:
   the current base and force-pushes to *that* branch, updating the title and
   body. It never rewrites a manual `sync/*` PR; a manual sync suppresses
   publication until it is merged or closed.
+- **A superseded draft is closed, not left to rot.** When the preview conflicts
+  and an automation draft is based on an older `main`, the workflow comments why
+  (with the run's conflicting paths) and closes it. Otherwise the dedupe rule
+  would let that draft block every later publish — #25 did for three days.
 - **Optional auto-merge.** `.github/workflows/upstream-sync-automerge.yml`
   merges an automation PR with `--auto` once CI on its exact head has passed and
   every branch rule is satisfied. It is off unless the repository variable

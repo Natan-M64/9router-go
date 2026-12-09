@@ -44,6 +44,22 @@ type contributor struct {
 	HTMLURL       string `json:"html_url"`
 }
 
+// automationLogins are accounts GitHub does not type as "Bot" but that are
+// automation, not people. ImgBot commits image compression through a GitHub App
+// user account whose REST type is "User"; the type alone would list it in the
+// people grid, which is how it reached the published roster.
+var automationLogins = map[string]bool{
+	"imgbotapp": true,
+}
+
+// isAutomation reports whether a contributor row belongs in the "Not listed"
+// section instead of the people grid.
+func isAutomation(c contributor) bool {
+	// Logins are case-insensitive on GitHub, so the lookup is too: a row that
+	// arrived as `imgbotapp` is the same account as `ImgBotApp`.
+	return c.Type == "Bot" || automationLogins[strings.ToLower(c.Login)]
+}
+
 // ghUser is the slice of the users API needed for a card's display name.
 type ghUser struct {
 	Name string `json:"name"`
@@ -173,7 +189,7 @@ func generateTeam(repo string) error {
 	var people []contributor
 	var owner *contributor
 	for i, c := range contributors {
-		if c.Type == "Bot" {
+		if isAutomation(c) {
 			bots = append(bots, c.Login)
 			continue
 		}

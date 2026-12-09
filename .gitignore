@@ -114,3 +114,7 @@ deploy/docker-compose.override.yml
 # Python bytecode
 __pycache__/
 *.pyc
+
+# Built binaries from `go build ./...` at the repo root
+/9router-go
+/sitegen
