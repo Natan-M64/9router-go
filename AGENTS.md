@@ -261,14 +261,19 @@ looks. A large pure-Go library is fine; a small one that needs cgo is not.
 
 - **A new dependency is allowed. Do not refuse one on the grounds that it looks heavy.** Judge it by the two conditions below, not by its import graph or download size. Opaque or heavyweight is a reason to measure the cost and say so; it is not a reason to declare the approach impossible.
 - **The two conditions are mandatory and both are cheap to check. Run them before proposing the dependency, not after:**
-  1. **Portability.** Every pair in `CROSS_TARGETS` still builds with cgo disabled. Read the list from the `Makefile` rather than restating it, so a target added there cannot be forgotten here:
+  1. **Portability — the whole module, every target, cgo off.** The guarantee is per *package*, not per *binary*: `CROSS_TARGETS` publishes `./cmd/9router-go/`, but a `go.mod` change can break a package that only the release binary does not import (`cmd/9router-tray`, `internal/tray`, `internal/dbtest`, `tools/sitegen`, …). The check must cover the **module**, not the release binary.
+     **The local check is `make dep-check`** — compile-free, seconds, and it catches the two breakages a dependency actually introduces:
      ```bash
-     for pair in $(grep -E '^CROSS_TARGETS *:=' Makefile | sed 's/.*:=[[:space:]]*//'); do
-       CGO_ENABLED=0 GOOS=${pair%-*} GOARCH=${pair#*-} \
-         go build -o /dev/null ./cmd/9router-go/ || echo "FAIL $pair"
-     done
+     make dep-check
      ```
-     This needs `web/dist` to exist first (`make web-build`), because `web/embed.go` is a `//go:embed all:dist` directive — a fresh clone fails here for that reason and not for portability. `make cross` runs the same loop but also invokes `web-build`, so it needs Bun; the raw loop is the cheap check for a Go-only change.
+     It resolves every package of the module against every `CROSS_TARGETS` pair with `CGO_ENABLED=0`, using `go list`, so a package with no files for that target fails the check. That covers both a dependency that ships files for only some platforms, and a dependency that needs cgo and has no `!cgo` stub (with cgo off, a cgo-only package has no files for the target at all). A cgo package that *does* have a `!cgo` stub is portable by design and is correctly not reported.
+     **The authoritative check is CI's `cross` job**, which compiles the whole module for every target (`make cross-check`) — it sees type errors and incompatible APIs, which no compile-free check can. Read the target list from the `Makefile` rather than restating it, so a target added there cannot be forgotten:
+     ```bash
+     # what CI runs; not a local step (§4.I)
+     make cross-check
+     ```
+     `go build -o /dev/null ./...` compiles every package in the module and fails on the first one that does not compile for that target — the multi-package `-o /dev/null` form still reports compile errors and still exits non-zero. The module has 88 packages; `./cmd/9router-go/` alone pulls 692 (its own transitive closure), which is why this costs 20+ minutes and why the local check is the compile-free one.
+     Both need `web/dist` to exist first (`make web-build`), because `web/embed.go` is a `//go:embed all:dist` directive — a fresh clone fails here for that reason and not for portability.
   2. **A coherent module graph.** `go mod tidy` leaves `go.mod` unchanged, and a module the repository actually imports is listed as a **direct** require rather than `// indirect`.
 - **Never claim a library cannot be used without building it.** A statement about *build* behaviour costs one command to verify, so verify it. An unverified "this is impossible here" is the expensive mistake: it discards a working approach, and the redesign that follows is paid for by everyone who later has to work around its absence.
 - **State the cost you measured rather than the cost you assumed.** When an approach has a heavier and a lighter variant, name both and their measured difference — binary size, module count, or both — so the choice is made on a number. Prefer the lighter variant when it meets the requirement; take the heavier one when the requirement genuinely needs what it adds, and say which requirement that is.
@@ -298,6 +303,55 @@ change must hold on both engines.
 - **A shim is done only when it is proven equal.** Add differential tests that run the exact production expressions on SQLite and PG16 and compare values, including JSON array paths (`$.a[0].b`), JSON `null` vs SQL `NULL`, type coercion, and reserved keywords. Quote reserved identifiers in `CREATE FUNCTION` (`"json_array"`); unquoted calls still resolve after that. Green SQLite-only CI is not evidence for the PG path.
 - **CI must exercise PG, not just build it.** Any PR touching `internal/db` or `internal/dbmigrate` must pass a PG16 smoke job: boot with `DATABASE_URL`, run schema bootstrap, execute the shim expressions used in production, and complete an export/import round-trip. The SQLite suite staying green does not satisfy this.
 - **Reviewers:** before approving, verify both schema lists, the parity test, and the PG smoke result. A missing side, a missing differential test, or a missing PG smoke job is a blocker.
+
+### I. Where Compilation Happens: Local vs. CI (MANDATORY)
+
+**The rule: local development compiles for the host OS only. Cross-platform compilation is CI's job, and CI already does it on every PR.**
+
+This is not a preference about taste; it is a measured cost. On the reference dev box (4 vCPU, 11 GB RAM, go1.27.4, `CGO_ENABLED=0`, `GOAMD64=v1`):
+
+| Command | Cold build cache | Warm build cache |
+|---|---|---|
+| `make cross` (8 binaries, 6 targets + tray + noavx) | **18m06s** | 42s |
+| `make -j4 cross` | 14m20s | — |
+| one target (`GOOS=windows GOARCH=amd64 go build ./cmd/9router-go/`) | 98s | 0.5s |
+| one target, full rebuild (`-a`) | 158s | — |
+| `go build ./...` for one foreign target | 186s | 59s |
+| `go vet ./...` (host) | 276s | 127s |
+| `go test -run XXX_NONE ./...` (compile only) | 306s | — |
+
+Three findings drive the policy:
+
+1. **The dependency closure, not the binary, is the cost.** `cmd/9router-go` pulls **692 packages**; the module has 88. Every distinct `GOOS/GOARCH` compiles all of them from scratch, because Go's build cache is keyed per target. `make cross` therefore pays the closure eight times.
+2. **PGO invalidates the whole closure per target.** `cmd/9router-go/default.pgo` is applied by default. A cold build with PGO took **233s**; the same build with `-pgo=off` took **89s**. The PGO-instrumented dependency artifacts are not reusable by a non-PGO build (the second build did not drop to ~3s), so PGO does not just slow the main package down — it makes every target's dependency tree a from-scratch compile.
+3. **Unbounded parallelism makes it worse, not better.** `make cross` runs `make -j` with no job limit, so seven `go build` invocations each spawn up to four compiler processes: ~28 processes on 4 cores and 11 GB, with swap pressure. `-j4` was 21% faster than unbounded.
+
+**What this means in practice:**
+
+- **Do NOT run `make cross` locally as a development step.** It is a release-path command. Run it only when the task is explicitly about the release artifacts themselves.
+- **Do NOT run `make cross` or `make cross-check` locally as a prerequisite.** CI's `cross` job runs the sweep on every PR (see §4.F condition 1 for the two levels, and §8 for the `make dep-check` shortcut). A red `cross` job in CI is the portability verdict.
+- **What you DO run locally**, and what is expected to be green before a PR is opened:
+  ```bash
+  make build          # host binary (linux/amd64) — the ordinary compile
+  rtk go test ./...   # unit tests on the host
+  make vet-svelte     # after a web change
+  ```
+  `make build` compiles for the host OS with the same `CGO_ENABLED=0` / `GOAMD64=v1` settings the release targets use, so a host build is a real portability smoke test of the host target — it is not a weaker check than a cross build of the host target, it is the same build with a different output path.
+- **A change that plausibly breaks another platform is still not a local cross build.** The class of bug the cross job exists for is a build tag, a `syscall`, a cgo dependency, or a `GOOS`-conditional file that compiles on the host and not elsewhere. Those are found by CI, which runs the same command on every PR, and they are found there on the PR that introduces them — which is exactly when you want to learn about them. A local pre-flight of the same loop costs 20+ minutes and finds the same thing earlier on a machine the contributor has to keep free for the rest of the day.
+- **The one exception: a `go.mod` / dependency change.** Then the portability question changes *what you write* — a dependency that needs cgo, or that ships files for only some platforms, breaks the "single portable binary" guarantee at once. Run **`make dep-check`** (§4.F condition 1): it resolves every package of the module against every `CROSS_TARGETS` pair with cgo off, and it is **compile-free**, so it costs seconds instead of the 20+ minutes `make cross-check` spends recompiling the 692-package closure per target. Measured cold, side by side on the reference box: `dep-check` **8.9s**, `cross-check` **20m34s**. What `dep-check` cannot see is a *type* error or an incompatible API — that is what CI's `cross` job proves, on the PR.
+
+**What CI does, so nothing is lost by not doing it locally** (`.github/workflows/ci.yml`):
+
+| Job | What it proves | Runs on |
+|---|---|---|
+| `test` | `go vet ./...`, `go test ./... -v`, host binary builds with PGO asserted | every PR |
+| `cross` | `make cross` — all eight release artifacts — then `file`-asserts each artifact's architecture and verifies `SHA256SUMS.txt`; plus the whole-module portability sweep for every `CROSS_TARGETS` pair (§4.F condition 1) | every PR |
+| `windows-service` | `internal/service` tests and the tray binary, on a real Windows runner | every PR |
+| `race`, `coverage`, `integration`, `docker` | the runtime contracts | every PR |
+
+The `cross` job is not a lighter gate than the old local loop: it runs the same `make cross` the release runs, and it now also compiles the **whole module** for every target, which is strictly more than the old `./cmd/9router-go/` loop. The difference is only *where the minutes are spent*.
+
+**Do not "optimize" the local workflow by skipping the host build.** `make build` is the compile that matters for development, and it is the one that stays.
 
 ---
 
@@ -638,13 +692,21 @@ When tasked with syncing a feature, bugfix, or provider from upstream:
    ```bash
    rtk go test ./...
    make build
-   # Any change to go.mod needs the portability gate (§4.F): the five release
-   # targets must still build with CGO disabled, or the "single portable binary"
-   # guarantee has quietly become a per-platform build.
-   for pair in $(grep -E '^CROSS_TARGETS *:=' Makefile | sed 's/.*:=[[:space:]]*//'); do
-     CGO_ENABLED=0 GOOS=${pair%-*} GOARCH=${pair#*-} \
-       go build -o /dev/null ./cmd/9router-go/ || echo "FAIL $pair"
-   done
+   # Cross-platform compilation is CI's job, not a local step (§4.I). The
+   # `cross` CI job runs `make cross` plus the whole-module portability
+   # sweep on every PR. Do NOT run `make cross` or `make cross-check`
+   # locally as a prerequisite — it costs 20+ minutes and CI already
+   # proves it on the PR that introduces the change.
+   #
+   # The one exception: a change to go.mod / a new dependency. Then the
+   # portability answer changes what you write, so run the compile-free
+   # local check (§4.F condition 1) — seconds, not minutes:
+   #
+   #   make dep-check
+   #
+   # It catches a dependency that needs cgo, or that ships files for only
+   # some platforms. A type error or an incompatible API is invisible to
+   # it — CI's `cross` job proves that, on the PR.
    make vet-svelte   # svelte-check ratchet — see §6.E
    # A UI change also has to clear the first-paint budget (§6.G): the bundle
    # must come from the gateway's own origin, the icon font must stay
@@ -783,25 +845,27 @@ go run github.com/rhysd/actionlint/cmd/actionlint@v1.7.12
 # The full 141-finding baseline (not the diff) is printed by the same command
 # with no --new-from-rev; the lint step is a ratchet, not a clean tree.
 
-# Cross-compile check (CI `cross` job: identical to the release build, then
-# `file`-asserts each artifact's architecture and verifies SHA256SUMS.txt)
-make cross
-
-# Build binary (automatically builds web SPA into web/dist first)
-make build
-
-# Portability gate — required after any go.mod change (§4.F). Every release
-# target must still build with CGO disabled; `make cross` does the same but
-# also runs web-build, so it needs Bun. Requires web/dist to exist first
-# (`make web-build`): web/embed.go is a `//go:embed all:dist` directive, so a
-# fresh clone fails here for that reason rather than for portability.
-for pair in $(grep -E '^CROSS_TARGETS *:=' Makefile | sed 's/.*:=[[:space:]]*//'); do
-  CGO_ENABLED=0 GOOS=${pair%-*} GOARCH=${pair#*-} \
-    go build -o /dev/null ./cmd/9router-go/ || echo "FAIL $pair"
-done
-
+# Cross-compile check — CI's job, not a local step (§4.I).
+#
+# The `cross` CI job runs `make cross` (identical to the release build, then
+# `file`-asserts each artifact's architecture and verifies SHA256SUMS.txt) AND
+# the whole-module portability sweep for every CROSS_TARGETS pair. It runs on
+# every PR. Do NOT run this locally as a development prerequisite: `make cross`
+# costs 18m06s from a cold build cache (42s warm) because every GOOS/GOARCH
+# recompiles the 692-package dependency closure, and PGO makes that a
+# from-scratch compile per target (233s with PGO vs 89s without).
+#
+# Local development compiles for the host OS only:
+make build          # host binary, same CGO_ENABLED=0 / GOAMD64=v1 as release
+rtk go test ./...   # unit tests on the host
 # Run dev server with live go run (PORT=20130 default)
 make dev
+
+# Portability pre-flight — THE local step for a go.mod / dependency change
+# (§4.F condition 1). Compile-free, so it costs seconds instead of the
+# 20+ minutes `make cross-check` spends. Catches a dependency that needs
+# cgo, or that ships files for only some platforms.
+make dep-check
 
 # Changelog. Per PR: write .changes/<pr-number>-<slug>.md, never CHANGELOG.md.
 # Preview what the next release will contain (writes nothing):
@@ -942,8 +1006,10 @@ e2e gate (§6.H) and the weight/first-paint numbers (§6.F–G).
 - **DB:** the schema or query change lands on SQLite and PostgreSQL in the same
   PR, with parity and differential tests plus the PG smoke job (§4.H).
 - **Dependency:** `go mod tidy` leaves `go.mod` unchanged, the module is a direct
-  require, and every `CROSS_TARGETS` pair still builds with `CGO_ENABLED=0`
-  (§4.F).
+  require, and `make dep-check` is green — the compile-free portability
+  pre-flight that resolves every package of the module against every
+  `CROSS_TARGETS` pair with cgo off (§4.F, §4.I). The compile-everything
+  version (`make cross-check`) is CI's `cross` job, not a local step.
 
 ### F. Pitfalls seen in review
 
