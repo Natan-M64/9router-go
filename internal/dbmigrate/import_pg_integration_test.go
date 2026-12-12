@@ -15,6 +15,61 @@ import (
 	_ "modernc.org/sqlite"
 )
 
+func TestInsertChunkPostgresDefaults(t *testing.T) {
+	dsn := os.Getenv("TEST_PG_DSN")
+	if dsn == "" {
+		t.Skip("TEST_PG_DSN not set; needs a live PostgreSQL")
+	}
+	pg, err := sql.Open("pgx", dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pg.Close()
+	tx, err := pg.Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+	_, err = tx.Exec(`CREATE TEMP TABLE dbmigrate_defaults (a TEXT DEFAULT 'a-default', b TEXT DEFAULT 'b-default', c TEXT DEFAULT 'c-default')`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rows := []map[string]any{{"a": "one", "c": nil}, {"b": "two", "c": "three"}, {"a": "four"}}
+	if err := insertChunk(context.Background(), tx, "dbmigrate_defaults", []string{"a", "b", "c"}, rows, false); err != nil {
+		t.Fatal(err)
+	}
+	result, err := tx.Query(`SELECT a, b, c FROM dbmigrate_defaults ORDER BY a`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer result.Close()
+	want := [][3]sql.NullString{
+		{{String: "a-default", Valid: true}, {String: "two", Valid: true}, {String: "three", Valid: true}},
+		{{String: "four", Valid: true}, {String: "b-default", Valid: true}, {String: "c-default", Valid: true}},
+		{{String: "one", Valid: true}, {String: "b-default", Valid: true}, {}},
+	}
+	i := 0
+	for result.Next() {
+		if i >= len(want) {
+			t.Fatal("unexpected extra row")
+		}
+		var got [3]sql.NullString
+		if err := result.Scan(&got[0], &got[1], &got[2]); err != nil {
+			t.Fatal(err)
+		}
+		if got != want[i] {
+			t.Errorf("row %d = %#v, want %#v", i, got, want[i])
+		}
+		i++
+	}
+	if err := result.Err(); err != nil {
+		t.Fatal(err)
+	}
+	if i != len(want) {
+		t.Errorf("rows = %d, want %d", i, len(want))
+	}
+}
+
 // TestImportPreservesSeededValues pins the #1312 data-loss bug: EnsureCoreSchema
 // seeds settings(id=1) with '{}' on a fresh PG; the import must then replace
 // that placeholder with the exported value rather than skip it via ON CONFLICT

@@ -54,8 +54,9 @@ describe('order-only combo strategies', () => {
   test('the strategy picker offers lkgp, least-used, random, strict-random', async () => {
     if (BASE) return
     const sel = strategySelect(page)
+    const values = await sel.locator('option').evaluateAll(options => options.map(option => option.value))
     for (const value of ['lkgp', 'least-used', 'random', 'strict-random']) {
-      await expect(sel.locator(`option[value="${value}"]`).count()).resolves.toBe(1)
+      expect(values.filter(option => option === value)).toHaveLength(1)
     }
   })
 
@@ -75,8 +76,9 @@ describe('order-only combo strategies', () => {
 
   test('the original strategies are unchanged', async () => {
     const sel = strategySelect(page)
+    const values = await sel.locator('option').evaluateAll(options => options.map(option => option.value))
     for (const value of ['fallback', 'round-robin', 'sticky', 'capacity', 'cascade']) {
-      await expect(sel.locator(`option[value="${value}"]`).count()).resolves.toBe(1)
+      expect(values.filter(option => option === value)).toHaveLength(1)
     }
     if (CAPTURE && BASE) {
       mkdirSync(SHOTS, { recursive: true })

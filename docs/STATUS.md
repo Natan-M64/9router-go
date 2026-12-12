@@ -1,7 +1,7 @@
 # Status
 
 Updated 2026-12-12 · Fork `Natan-M64/9router-go` (upstream `luqman-v1/9router-go` / `decolua/9router`)
-Current milestone: **upstream sync 27 shipped** ([PR #35](https://github.com/Natan-M64/9router-go/pull/35), squash `ff7e227c`). 45 upstream commits through `e25eb400` over `40ae11f9`, with the fork's pruned NVIDIA catalog and fragments retained. All 22 PR checks passed; the 10 review threads were resolved after fixes. `ghcr.io/natan-m64/9router-go` published `latest`/`main`/`sha-ff7e227` for `linux/amd64` + `linux/arm64`, index digest `sha256:798bb6bd98db6c03504514ca5fdb540036daa5b15c56dfb7157fbb3dcf459d71`, and booted in a disposable container answering `/api/version` with `1.9.19-exp.3`.
+Current milestone: **upstream sync 28 prepared locally**: integrating upstream `d7c7e245` over fork `25a10ad8` on `sync/upstream-28`. Local build, `make ci-local`, 183 E2E tests, race-enabled integration, and PG16 differential/round-trip tests passed; final independent review found and resolved the missing nightly race sweep. No PR or image for sync 28 yet. Sync 27 remains the production image (`sha-ff7e227`, amd64 + arm64); sync 28 still needs PR CI/review, merge and a separate GHCR publish.
 
 Open risk: OpenCode ACP confinement is not an OS filesystem boundary; CLI 2.5.1 tests cover only selected paths. Avoid routing production traffic to this provider pending stronger isolation. Upstream enabled private reporting; advisory GHSA-cp3r-7hg8-xjr6 is in triage as of 2026-12-12.
 
