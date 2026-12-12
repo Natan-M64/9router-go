@@ -518,7 +518,7 @@ func hasBannerPrefix(text, marker string) bool {
 		return true
 	}
 	c := rest[0]
-	return !(c >= 'a' && c <= 'z') && !(c >= '0' && c <= '9')
+	return (c < 'a' || c > 'z') && (c < '0' || c > '9')
 }
 
 // isAgentDiagnosticPrefix reports whether buffered turn-leading text could
