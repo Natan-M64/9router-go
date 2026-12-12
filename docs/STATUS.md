@@ -3,7 +3,12 @@
 Updated 2026-12-12 · Fork `Natan-M64/9router-go` (upstream `luqman-v1/9router-go` / `decolua/9router`)
 Current milestone: **upstream sync 27 shipped** ([PR #35](https://github.com/Natan-M64/9router-go/pull/35), squash `ff7e227c`). 45 upstream commits through `e25eb400` over `40ae11f9`, with the fork's pruned NVIDIA catalog and fragments retained. All 22 PR checks passed; the 10 review threads were resolved after fixes. `ghcr.io/natan-m64/9router-go` published `latest`/`main`/`sha-ff7e227` for `linux/amd64` + `linux/arm64`, index digest `sha256:798bb6bd98db6c03504514ca5fdb540036daa5b15c56dfb7157fbb3dcf459d71`, and booted in a disposable container answering `/api/version` with `1.9.19-exp.3`.
 
-Open risk: the OpenCode ACP `read` confinement is lexical, not an OS boundary; verified on CLI 2.5.1 (direct, symlink, project override), but a real sandbox and credential mediation remain future work. Upstream has no private security channel — [issue #2283](https://github.com/luqman-v1/9router-go/issues/2283) is unanswered.
+Open risk: OpenCode ACP confinement is not an OS filesystem boundary; CLI 2.5.1 tests cover only selected paths. Avoid routing production traffic to this provider pending stronger isolation. Upstream enabled private reporting; advisory GHSA-cp3r-7hg8-xjr6 is in triage as of 2026-12-12.
+
+## Focus Stack (LIFO)
+
+- **Sync 28, in progress:** fork base `25a10ad8`, upstream `d7c7e245`; preview reports 34 conflicting files. Preserve fork security hardening, review and validate both engines and affected UI before any release. Return point: resolve integration on an isolated branch; then review and run CI.
+- **Production rollout, pending:** pin image digest, verify backups and restoration in a disposable environment, validate configured providers and streaming in staging, and agree rollback compatibility before any live deployment.
 
 Fork sync automation is live on `main`; see [upstream-sync.md](upstream-sync.md) for guards, publication and optional auto-merge. The preview for sync 27 reported seven conflicts and required manual integration. Existing conflict markers in the fork's `CHANGELOG.md` predate this sync; the release-owned file is unchanged here.
 
