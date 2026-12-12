@@ -1,7 +1,9 @@
 # Status
 
-Updated 2026-12-11 · Fork `Natan-M64/9router-go` (upstream `luqman-v1/9router-go` / `decolua/9router`)
-Current milestone: **upstream sync 27** ([PR #35](https://github.com/Natan-M64/9router-go/pull/35), `sync/upstream-27`): integrating 45 upstream commits through `e25eb400` over `40ae11f9`. The PR is open; ACP hardening is on the remote branch. Review follow-ups are being validated before merge. Local build and CI gates passed on the follow-ups; browser regression checks and final PR checks remain open. Earlier revisions passed race-enabled integration and PostgreSQL smoke. No image for sync 27 has been published yet.
+Updated 2026-12-12 · Fork `Natan-M64/9router-go` (upstream `luqman-v1/9router-go` / `decolua/9router`)
+Current milestone: **upstream sync 27 shipped** ([PR #35](https://github.com/Natan-M64/9router-go/pull/35), squash `ff7e227c`). 45 upstream commits through `e25eb400` over `40ae11f9`, with the fork's pruned NVIDIA catalog and fragments retained. All 22 PR checks passed; the 10 review threads were resolved after fixes. `ghcr.io/natan-m64/9router-go` published `latest`/`main`/`sha-ff7e227` for `linux/amd64` + `linux/arm64`, index digest `sha256:798bb6bd98db6c03504514ca5fdb540036daa5b15c56dfb7157fbb3dcf459d71`, and booted in a disposable container answering `/api/version` with `1.9.19-exp.3`.
+
+Open risk: the OpenCode ACP `read` confinement is lexical, not an OS boundary; verified on CLI 2.5.1 (direct, symlink, project override), but a real sandbox and credential mediation remain future work. Upstream has no private security channel — [issue #2283](https://github.com/luqman-v1/9router-go/issues/2283) is unanswered.
 
 Fork sync automation is live on `main`; see [upstream-sync.md](upstream-sync.md) for guards, publication and optional auto-merge. The preview for sync 27 reported seven conflicts and required manual integration. Existing conflict markers in the fork's `CHANGELOG.md` predate this sync; the release-owned file is unchanged here.
 
