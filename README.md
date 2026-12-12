@@ -29,7 +29,7 @@
 > - **Prompt cache:** the Caveman clarity note stays on the tail of the request, the Claude cache anchor also covers API-key requests to Anthropic, and OpenRouter keeps `cache_control` markers (at most four).
 > - **On-demand mode:** `--idle-timeout`, socket activation and `maintain`; the background daemon is recognised by process start time on macOS 27.
 > - **Combos and catalog:** JSON and OmniRoute import/export, the Codex 6.2 catalog, a per-model thinking selector and the DeepSeek `deepseek-flash` wire name.
-> - **Engineering:** `make ci-local`, multi-arch GHCR images published on release tags, and CI that skips Markdown-only pushes.
+> - **Engineering:** `make ci-local`, multi-arch GHCR images published on release tags or a manual dispatch, and CI that skips Markdown-only pushes.
 >
 > **Releases.** This fork has not published a release yet, so the install commands below fetch **upstream** binaries, which do not include these changes. To run the fork, [build it from source](#build-from-source). Status and plans: [`docs/STATUS.md`](docs/STATUS.md).
 
@@ -200,7 +200,7 @@ docker run -d --name 9router-go --restart unless-stopped \
 
 📦 [All release binaries](https://github.com/luqman-v1/9router-go/releases/latest) • 🔨 [Build from source](#-setup-guide)
 
-The `Natan-M64/9router-go` fork also builds multi-arch (`linux/amd64`, `linux/arm64`) non-root images to `ghcr.io/natan-m64/9router-go`. They are published only for release tags, not for every commit, and none has been tagged yet, so the image does not exist until the first release. `:latest` moves only for stable tags: a tag with a hyphen (a prerelease such as `v1.2.3-exp.1`) never takes it. A pushed commit that changes only Markdown, `docs/`, `wiki/`, `screenshots/` or `site/` does not start the CI pipeline.
+The `Natan-M64/9router-go` fork also builds multi-arch (`linux/amd64`, `linux/arm64`) non-root images to `ghcr.io/natan-m64/9router-go`. They are published for release tags and for a manual dispatch of the `Docker GHCR` workflow from `main`, not for every commit. `:latest` follows the most recent publication — a release tag without a hyphen or a manual dispatch from `main` — so a prerelease tag such as `v1.2.3-exp.1` never takes it. Each publication also tags the commit as `sha-<short>`. A pushed commit that changes only Markdown, `docs/`, `wiki/`, `screenshots/` or `site/` does not start the CI pipeline.
 
 ---
 
