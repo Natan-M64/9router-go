@@ -1,7 +1,7 @@
 # Status
 
 Updated 2026-12-11 · Fork `Natan-M64/9router-go` (upstream `luqman-v1/9router-go` / `decolua/9router`)
-Current milestone: **upstream sync 27** on `sync/upstream-27`: integrating 45 upstream commits through `e25eb400` over `40ae11f9`. The reviewed merge remains local and uncommitted. `make ci-local`, `make build`, `make dep-check`, and `go test -tags=integration ./internal/integration/...` passed. Race-enabled integration passed with `go test -tags=integration -race -count=1 -timeout=20m ./internal/integration/...`; UI E2E and PostgreSQL smoke are in progress. Existing fork fragments and its pruned NVIDIA catalog are retained; `jev-1.14` is present on both OpenCode Go catalog aliases.
+Current milestone: **upstream sync 27** ([PR #35](https://github.com/Natan-M64/9router-go/pull/35), `sync/upstream-27`): integrating 45 upstream commits through `e25eb400` over `40ae11f9`. The PR is open; ACP hardening is on the remote branch. Review follow-ups are being validated before merge. Local build and CI gates passed on the follow-ups; browser regression checks and final PR checks remain open. Earlier revisions passed race-enabled integration and PostgreSQL smoke. No image for sync 27 has been published yet.
 
 Fork sync automation is live on `main`; see [upstream-sync.md](upstream-sync.md) for guards, publication and optional auto-merge. The preview for sync 27 reported seven conflicts and required manual integration. Existing conflict markers in the fork's `CHANGELOG.md` predate this sync; the release-owned file is unchanged here.
 

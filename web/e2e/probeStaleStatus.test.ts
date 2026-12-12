@@ -129,6 +129,11 @@ afterAll(async () => {
 
 describe('Check All probe status vs real request outcome', () => {
   test('probe pass turns stale when a later real request to the same model fails', async () => {
+    // Keep the browser clock ahead of the gateway without freezing timers.
+    await page.addInitScript(() => {
+      const now = Date.now.bind(Date)
+      Date.now = () => now() + 24 * 60 * 60 * 1000
+    })
     await page.goto(`${app.baseURL}/dashboard/providers/${PROVIDER}`)
     await page.waitForLoadState('networkidle')
 
@@ -140,7 +145,15 @@ describe('Check All probe status vs real request outcome', () => {
       { timeout: 30_000 },
     )
     // Run the sweep. The fake upstream passes every short probe.
+    const probeResponse = page.waitForResponse((response) =>
+      response.url().includes('/api/models/test') && response.request().postDataJSON()?.model === `ds/${MODEL}`,
+      { timeout: 30_000 },
+    )
     await page.getByRole('button', { name: /Check All Models/ }).click()
+    const probe = await (await probeResponse).json() as { testedAt?: string }
+    expect(Number.isFinite(Date.parse(probe.testedAt ?? ''))).toBe(true)
+    const browserNow = await page.evaluate(() => Date.now())
+    expect(browserNow - Date.parse(probe.testedAt!)).toBeGreaterThan(23 * 60 * 60 * 1000)
 
     // Probe verdict lands: green check on the row, and no stale chip yet —
     // a probe's own rows must never paint the row stale.

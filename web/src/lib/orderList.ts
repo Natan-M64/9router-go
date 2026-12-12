@@ -66,3 +66,30 @@ export function moveBeforeInList<T extends string>(
   next.splice(slot, 0, id)
   return next
 }
+
+/**
+ * mergeOrder folds a reordering of the visible subset back into the full saved
+ * order. A list that pages or filters renders only some ids, so saving the
+ * rendered list wholesale would drop every off-page id; this keeps those ids in
+ * their slots and writes the new relative order into the slots the visible ids
+ * occupy. Ids the stored order does not know are appended.
+ */
+export function mergeOrder<T extends string>(stored: readonly string[], visible: readonly T[]): T[] {
+  const base: T[] = []
+  for (const id of stored) {
+    if (!base.includes(id as T)) base.push(id as T)
+  }
+  for (const id of visible) {
+    if (!base.includes(id)) base.push(id)
+  }
+  const visibleSet = new Set<string>(visible)
+  const slots: number[] = []
+  for (let i = 0; i < base.length; i++) {
+    if (visibleSet.has(base[i])) slots.push(i)
+  }
+  const out = [...base]
+  slots.forEach((slot, index) => {
+    out[slot] = visible[index]
+  })
+  return out
+}

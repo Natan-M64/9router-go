@@ -723,6 +723,14 @@
     }
   }
 
+  // The stale check compares a probe time with gateway-stamped live outcomes.
+  // Using the gateway's own testedAt keeps both sides on one clock; a browser
+  // whose clock runs ahead would otherwise make every real failure look older
+  // than the probe, and the stale chip would never paint.
+  function probeTestedAtMs(res: { testedAt?: string }): number {
+    const at = res.testedAt ? Date.parse(res.testedAt) : Number.NaN
+    return Number.isNaN(at) ? Date.now() : at
+  }
   async function testModel(modelId: string, silent = false) {
     // Probes take seconds; if the panel switches provider mid-flight the
     // verdict belongs to the old provider and must not be written here.
@@ -736,7 +744,7 @@
       const verdict = parseModelTestVerdict(res)
       modelTestStatuses[modelId] = verdict.status
       modelTestErrors[modelId] = verdict.error
-      modelTestAt[modelId] = Date.now()
+      modelTestAt[modelId] = probeTestedAtMs(res)
       // The round trip is what the latency sort orders by, so it is kept
       // next to the verdict it came from. A failed probe still reports a
       // latency (the request completed, the model refused), and that number
@@ -750,6 +758,8 @@
       if (pid !== providerId) return
       modelTestStatuses[modelId] = 'error'
       modelTestLatency[modelId] = undefined
+      // A thrown request has no server verdict, so the browser clock is the
+      // only anchor available for this row.
       modelTestAt[modelId] = Date.now()
       const msg = err instanceof Error ? err.message : 'Model test failed'
       modelTestErrors[modelId] = msg

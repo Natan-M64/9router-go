@@ -154,6 +154,11 @@ func (h *MediaHandler) forwardMediaRequest(w http.ResponseWriter, r *http.Reques
 					return
 				} else {
 					lastErr = err.Error()
+					lastStatus = http.StatusBadGateway
+					var statusErr *mediaStatusError
+					if errors.As(err, &statusErr) {
+						lastStatus = statusErr.Status
+					}
 					continue
 				}
 			}
@@ -397,7 +402,12 @@ func (h *MediaHandler) forwardMediaRequest(w http.ResponseWriter, r *http.Reques
 	if (endpoint == "/v1/images/generations" || endpoint == "/images/generations" ||
 		endpoint == "/v1/images/edits" || endpoint == "/images/edits") && isHFImageModel(modelInfo) {
 		if err := h.handleHFImage(w, r, body, modelInfo); err != nil {
-			handlerutil.WriteJSONError(w, http.StatusBadGateway, err.Error())
+			var se *mediaStatusError
+			if errors.As(err, &se) {
+				handlerutil.WriteJSONError(w, se.Status, se.Msg)
+			} else {
+				handlerutil.WriteJSONError(w, http.StatusBadGateway, err.Error())
+			}
 		}
 		return
 	}

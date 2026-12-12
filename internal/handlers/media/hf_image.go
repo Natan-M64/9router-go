@@ -53,6 +53,17 @@ func isHFImageModel(modelInfo *chat.ModelInfo) bool {
 }
 
 // hfImageRequestBody is the OpenAI-shaped image request.
+// mediaStatusError carries the HTTP status a media lane wants the client to
+// see. Returning it instead of writing the response lets a combo treat the
+// member as a failed attempt and try its siblings, while the single-model
+// path still answers with the lane's own status.
+type mediaStatusError struct {
+	Status int
+	Msg    string
+}
+
+func (e *mediaStatusError) Error() string { return e.Msg }
+
 type hfImageRequestBody struct {
 	Prompt string `json:"prompt"`
 	N      int    `json:"n"`
@@ -111,28 +122,22 @@ func (h *MediaHandler) handleHFImage(w http.ResponseWriter, r *http.Request, bod
 	for {
 		if r.Context().Err() != nil {
 			if lastStatus != 0 {
-				handlerutil.WriteJSONError(w, lastStatus, lastMsg)
-				return nil
+				return &mediaStatusError{Status: lastStatus, Msg: lastMsg}
 			}
-			handlerutil.WriteJSONError(w, http.StatusBadGateway, r.Context().Err().Error())
-			return nil
+			return &mediaStatusError{Status: http.StatusBadGateway, Msg: r.Context().Err().Error()}
 		}
 		conn, connData, err := h.ChatH.GetBestConnectionWithContext(r.Context(), "huggingface", preferredConnID, excludeIDs, modelInfo.Model)
 		if err != nil || conn == nil || connData == nil {
 			if lastStatus != 0 {
-				handlerutil.WriteJSONError(w, lastStatus, lastMsg)
-				return nil
+				return &mediaStatusError{Status: lastStatus, Msg: lastMsg}
 			}
-			handlerutil.WriteJSONError(w, http.StatusNotFound, "no active connections for provider: huggingface")
-			return nil
+			return &mediaStatusError{Status: http.StatusNotFound, Msg: "no active connections for provider: huggingface"}
 		}
 		if _, seen := tried[conn.ID]; seen {
 			if lastStatus != 0 {
-				handlerutil.WriteJSONError(w, lastStatus, lastMsg)
-				return nil
+				return &mediaStatusError{Status: lastStatus, Msg: lastMsg}
 			}
-			handlerutil.WriteJSONError(w, http.StatusNotFound, "no active connections for provider: huggingface")
-			return nil
+			return &mediaStatusError{Status: http.StatusNotFound, Msg: "no active connections for provider: huggingface"}
 		}
 		tried[conn.ID] = struct{}{}
 
@@ -142,8 +147,7 @@ func (h *MediaHandler) handleHFImage(w http.ResponseWriter, r *http.Request, bod
 		}
 		lastStatus, lastMsg = status, msg
 		if usePinned || !retryable || r.Context().Err() != nil {
-			handlerutil.WriteJSONError(w, lastStatus, lastMsg)
-			return nil
+			return &mediaStatusError{Status: lastStatus, Msg: lastMsg}
 		}
 		excludeIDs = append(excludeIDs, conn.ID)
 	}

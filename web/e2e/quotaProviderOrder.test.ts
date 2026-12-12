@@ -70,4 +70,47 @@ describe('quota provider section ordering', () => {
     await page.getByRole('button', { name: `Move ${first} up` }).click()
     expect(await sectionTitles()).toEqual([first, second])
   }, SLOW)
+
+  test('retains an off-page provider rank when reordering visible sections', async () => {
+    await seed(page, app.baseURL, 'gemini-cli', 'e2e-order-gemini')
+    await page.reload()
+    await page.locator('section button[aria-expanded]').nth(2).waitFor({ timeout: SLOW })
+
+    const providers = await page.locator('section [data-provider]').evaluateAll((els) =>
+      els.map((el) => el.getAttribute('data-provider')!),
+    )
+    expect(new Set(providers).size).toBe(3)
+
+    const size = page.getByLabel('Custom accounts per page')
+    await size.fill('2')
+    await size.press('Enter')
+    await page.getByText('Page 1 / 2', { exact: true }).waitFor({ timeout: SLOW })
+    const visible = await page.locator('section [data-provider]').evaluateAll((els) =>
+      els.map((el) => el.getAttribute('data-provider')!),
+    )
+    expect(visible.length).toBe(2)
+    const hidden = providers.find((id) => !visible.includes(id))!
+    expect(hidden).toBeDefined()
+
+    // Seed an order with the off-page provider between the two visible ones.
+    await page.evaluate((order) => localStorage.setItem('quotaProviderOrder', JSON.stringify(order)),
+      [visible[0], hidden, visible[1]])
+    await page.reload()
+    // Reload restores the default page size; apply the same page boundary again.
+    await page.locator('section button[aria-expanded]').nth(2).waitFor({ timeout: SLOW })
+    await page.getByLabel('Custom accounts per page').fill('2')
+    await page.getByLabel('Custom accounts per page').press('Enter')
+    await page.getByText('Page 1 / 2', { exact: true }).waitFor({ timeout: SLOW })
+    const titles = await sectionTitles()
+    expect(titles.length).toBe(2)
+    await page.getByRole('button', { name: `Move ${titles[0]} down` }).click()
+
+    const expected = [visible[1], hidden, visible[0]]
+    expect(await page.evaluate(() => JSON.parse(localStorage.getItem('quotaProviderOrder') ?? '[]'))).toEqual(expected)
+    await page.reload()
+    await page.locator('section button[aria-expanded]').nth(2).waitFor({ timeout: SLOW })
+    expect(await page.locator('section [data-provider]').evaluateAll((els) =>
+      els.map((el) => el.getAttribute('data-provider')),
+    )).toEqual(expected)
+  }, SLOW)
 })

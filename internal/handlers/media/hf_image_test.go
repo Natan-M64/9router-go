@@ -72,6 +72,19 @@ func hfImagePOST(t *testing.T, handler *MediaHandler, body string) *httptest.Res
 	return rec
 }
 
+func TestHandleImages_HuggingFace_ExhaustedComboPreservesStatus(t *testing.T) {
+	repo, cleanup := setupMediaTestDB(t)
+	defer cleanup()
+	if err := repo.CreateCombo("hf-combo", "hf-combo", "image",
+		`["hf/black-forest-labs/FLUX.1-dev"]`, "fallback", ""); err != nil {
+		t.Fatal(err)
+	}
+	rec := hfImagePOST(t, newTestMediaHandler(repo), `{"model":"hf-combo","prompt":"a red fox"}`)
+	if rec.Code != http.StatusNotFound || !strings.Contains(rec.Body.String(), "all combo models failed") {
+		t.Fatalf("expected exhausted combo with HTTP 404, got %d: %s", rec.Code, rec.Body.String())
+	}
+}
+
 // The router path and the fal payload: the model id resolves to its
 // provider-resolved path, the body is fal's own JSON, and the reply's
 // images[].url is answered as b64_json in the OpenAI shape (upstream

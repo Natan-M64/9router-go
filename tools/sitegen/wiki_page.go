@@ -48,6 +48,9 @@ func imageSize(path string) (int, int, bool) {
 	case string(hdr[0:4]) == "RIFF" && string(hdr[8:12]) == "WEBP":
 		switch string(hdr[12:16]) {
 		case "VP8X":
+			if len(hdr) < 26 {
+				return 0, 0, false
+			}
 			// RIFF(4) + size(4) + WEBP(4) + VP8X(4) + flags(4) puts the 24-bit
 			// little-endian canvas width at byte 20 and the height at 23, each
 			// stored as value minus 1. The shifts must be widened to int first:
@@ -57,9 +60,15 @@ func imageSize(path string) (int, int, bool) {
 			h := int(hdr[23]) | int(hdr[24])<<8 | int(hdr[25])<<16
 			return w + 1, h + 1, w > 0 && h > 0
 		case "VP8L":
+			if len(hdr) < 25 {
+				return 0, 0, false
+			}
 			b := uint32(hdr[21]) | uint32(hdr[22])<<8 | uint32(hdr[23])<<16 | uint32(hdr[24])<<24
 			return int(b&0x3FFF) + 1, int((b>>14)&0x3FFF) + 1, true
 		case "VP8 ":
+			if len(hdr) < 30 {
+				return 0, 0, false
+			}
 			// Lossy VP8: a 14-bit little-endian pair, again widened before the
 			// shift so the high byte does not wrap.
 			w := int(hdr[26]) | int(hdr[27])<<8

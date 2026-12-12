@@ -300,12 +300,19 @@ func streamPrompt(ctx context.Context, client *acp.Client, sid string, prompt []
 		}
 		return nil
 	}
+	// sawText and sawToolCall separate a real turn from one that only produced
+	// status notes: the CLI can finish a prompt without answering, and an
+	// empty answer must fail over (ErrStall) rather than be billed as success.
+	// A tool call counts as progress, so a turn that ran a tool is never
+	// retried — a retry would repeat the side effect.
+	sawText, sawToolCall := false, false
 	flushLead := func() error {
 		if lead.Len() == 0 {
 			return nil
 		}
 		text := lead.String()
 		lead.Reset()
+		sawText = true
 		return emit(TurnEvent{Kind: acp.UpdateText, Text: text})
 	}
 	handleNote := func(note acp.Notification) (bool, error) {
@@ -322,6 +329,7 @@ func streamPrompt(ctx context.Context, client *acp.Client, sid string, prompt []
 				return false, nil
 			}
 			if leadAlive {
+				sawText = true
 				if err := emit(TurnEvent{Kind: acp.UpdateText, Text: text}); err != nil {
 					return true, err
 				}
@@ -357,6 +365,9 @@ func streamPrompt(ctx context.Context, client *acp.Client, sid string, prompt []
 				if err := flushLead(); err != nil {
 					return true, err
 				}
+			}
+			if !sawText && !sawToolCall {
+				return true, fmt.Errorf("%w: the agent ended the turn without an answer", ErrStall)
 			}
 			if err := emit(TurnEvent{Kind: acp.UpdateDone, Done: true}); err != nil {
 				return true, err
@@ -409,6 +420,7 @@ func streamPrompt(ctx context.Context, client *acp.Client, sid string, prompt []
 				if err := flushLead(); err != nil {
 					return err
 				}
+				sawText = true
 				if err := emit(TurnEvent{Kind: acp.UpdateText, Text: text}); err != nil {
 					return err
 				}
@@ -422,6 +434,12 @@ func streamPrompt(ctx context.Context, client *acp.Client, sid string, prompt []
 					return err
 				}
 			}
+			if !sawText && !sawToolCall {
+				if err := stopReasonError(stop); err != nil {
+					return err
+				}
+				return fmt.Errorf("%w: the agent ended the turn without an answer", ErrStall)
+			}
 			if err := emit(TurnEvent{Kind: acp.UpdateDone, Done: true}); err != nil {
 				return err
 			}
@@ -434,6 +452,7 @@ func streamPrompt(ctx context.Context, client *acp.Client, sid string, prompt []
 			if err := flushLead(); err != nil {
 				return err
 			}
+			sawToolCall = true
 			if err := emit(TurnEvent{Kind: acp.UpdateToolCall, ToolCall: &ToolCall{
 				ID: call.ID, Name: call.Name, Input: call.Args,
 			}}); err != nil {
@@ -455,50 +474,66 @@ func bridgeCalls(b *acp.MCPBridge) <-chan acp.MCPCall {
 	return b.Calls()
 }
 
+// agentDiagnosticMarkers are the leading phrases the CLI prints when it
+// refuses a turn itself (free-tier gate, sign-in, policy) instead of
+// answering. A banner is matched at the start of the text, not anywhere in
+// it: model output that merely discusses rate limits is an answer.
+var agentDiagnosticMarkers = []string{
+	"free usage limit reached",
+	"quota exhausted",
+	"rate limit exceeded",
+	"unauthorized:",
+	"authentication required",
+	"authentication failed",
+	"needs sign-in", "needs sign in", "needs setup",
+	"permission denied:",
+	"account disabled",
+	"violation of terms of service",
+}
+
 // isAgentDiagnostic reports whether a whole turn's text is a fatal fault
 // banner rather than model output.
 func isAgentDiagnostic(text string) bool {
-	t := strings.TrimSpace(text)
-	if t == "" {
+	lower := strings.ToLower(strings.TrimSpace(text))
+	if lower == "" {
 		return false
 	}
-	lower := strings.ToLower(t)
-	for _, marker := range []string{
-		"free usage limit reached",
-		"quota exhausted",
-		"rate limit",
-		"unauthorized",
-		"authentication",
-		"needs sign-in", "needs sign in", "needs setup",
-		"permission denied",
-		"account disabled",
-		"violation of terms of service",
-	} {
-		if strings.Contains(lower, marker) {
+	for _, marker := range agentDiagnosticMarkers {
+		if hasBannerPrefix(lower, marker) {
 			return true
 		}
 	}
 	return false
 }
 
+// hasBannerPrefix reports whether text starts with marker as a whole word, so
+// "rate limit exceeded" matches and "rate limits apply" (ordinary prose) does
+// not.
+func hasBannerPrefix(text, marker string) bool {
+	rest, ok := strings.CutPrefix(text, marker)
+	if !ok {
+		return false
+	}
+	if rest == "" {
+		return true
+	}
+	c := rest[0]
+	return !(c >= 'a' && c <= 'z') && !(c >= '0' && c <= '9')
+}
+
 // isAgentDiagnosticPrefix reports whether buffered turn-leading text could
 // still become a fatal banner. Anything else means real model output has
 // started and streaming resumes unbuffered.
 func isAgentDiagnosticPrefix(buf string) bool {
-	t := strings.TrimSpace(buf)
-	if t == "" {
+	lower := strings.ToLower(strings.TrimSpace(buf))
+	if lower == "" {
 		return true
 	}
-	lower := strings.ToLower(t)
-	for _, marker := range []string{
-		"free usage limit reached",
-		"quota exhausted",
-		"rate limit",
-		"unauthorized",
-		"needs sign-in", "needs sign in", "needs setup",
-		"account disabled",
-	} {
-		if strings.Contains(lower, marker) {
+	for _, marker := range agentDiagnosticMarkers {
+		// An incomplete marker ("free usage") may still become a banner; a
+		// whole word at the start is a banner in progress. Anything else is
+		// model output.
+		if strings.HasPrefix(marker, lower) || hasBannerPrefix(lower, marker) {
 			return true
 		}
 	}

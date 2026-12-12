@@ -70,6 +70,7 @@ func main(){
    }
   case "session/prompt":
    text := "PONG"
+   if os.Getenv("FAKE_EMPTY") == "1" { text = "" }
    if os.Getenv("FAKE_PROBE") == "1" {
     text = "NO_BRIDGE"
     if mcpURL == "" {
@@ -104,9 +105,13 @@ func main(){
      }
     }
    }
-   fmt.Fprintf(w,"{\"jsonrpc\":\"2.0\",\"method\":\"session/update\",\"params\":{\"sessionId\":\"s-1\",\"update\":{\"sessionUpdate\":\"agent_message_chunk\",\"content\":{\"type\":\"text\",\"text\":%q}}}}\n",text)
+   if text != "" && os.Getenv("FAKE_FINAL_ONLY") != "1" {
+    fmt.Fprintf(w,"{\"jsonrpc\":\"2.0\",\"method\":\"session/update\",\"params\":{\"sessionId\":\"s-1\",\"update\":{\"sessionUpdate\":\"agent_message_chunk\",\"content\":{\"type\":\"text\",\"text\":%q}}}}\n",text)
+   }
    w.Flush()
-   fmt.Fprintf(w,"{\"jsonrpc\":\"2.0\",\"id\":%v,\"result\":{\"stopReason\":\"end_turn\",\"content\":[{\"type\":\"text\",\"text\":%q}]}}\n",id,text)
+   stop := os.Getenv("FAKE_STOP_REASON")
+   if stop == "" { stop = "end_turn" }
+   fmt.Fprintf(w,"{\"jsonrpc\":\"2.0\",\"id\":%v,\"result\":{\"stopReason\":%q,\"content\":[{\"type\":\"text\",\"text\":%q}]}}\n",id,stop,text)
   }
   w.Flush()
  }
@@ -206,6 +211,48 @@ func TestRunTurnStreamsAnswer(t *testing.T) {
 // A model the CLI does not offer must fail loudly instead of silently
 // serving the session's default model. The CLI publishes its own catalogue in
 // session/new, and the turn checks the requested model against it.
+// A prompt that ends with no answer text and no tool call is a stall, not a
+// successful empty reply: the executor fails it over (502) instead of billing
+// an empty completion.
+func TestRunTurnStallsWhenTheAgentDoesNotAnswer(t *testing.T) {
+	fake := fakeACP(t, fakeOptions{})
+	t.Setenv("FAKE_CATALOGUE", "")
+	t.Setenv("FAKE_EMPTY", "1")
+	err := RunTurn(context.Background(), TurnOptions{Binary: fake, Home: t.TempDir()},
+		"big-pickle", []acp.PromptBlock{{Type: "text", Text: "hi"}}, func(TurnEvent) {})
+	if !errors.Is(err, ErrStall) {
+		t.Fatalf("error = %v, want ErrStall", err)
+	}
+}
+
+func TestRunTurnFinalResult(t *testing.T) {
+	fake := fakeACP(t, fakeOptions{})
+	t.Setenv("FAKE_CATALOGUE", "")
+	for _, tc := range []struct {
+		name, empty, stop, wantText string
+		wantErr                     error
+	}{
+		{name: "final text without notifications", wantText: "PONG"},
+		{name: "empty refusal", empty: "1", stop: "refusal", wantErr: ErrPolicy},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("FAKE_FINAL_ONLY", "1")
+			t.Setenv("FAKE_EMPTY", tc.empty)
+			t.Setenv("FAKE_STOP_REASON", tc.stop)
+			var text string
+			err := RunTurn(context.Background(), TurnOptions{Binary: fake, Home: t.TempDir()},
+				"big-pickle", []acp.PromptBlock{{Type: "text", Text: "hi"}}, func(ev TurnEvent) {
+					if ev.Kind == acp.UpdateText {
+						text += ev.Text
+					}
+				})
+			if !errors.Is(err, tc.wantErr) || text != tc.wantText {
+				t.Fatalf("turn = %q, %v; want %q, %v", text, err, tc.wantText, tc.wantErr)
+			}
+		})
+	}
+}
+
 func TestRunTurnRejectsModelTheCLIDoesNotOffer(t *testing.T) {
 	fake := fakeACP(t, fakeOptions{})
 	t.Setenv("FAKE_CATALOGUE", catalogueEnv([]string{"opencode/big-pickle"}))
@@ -359,6 +406,36 @@ func TestMergeConfigKeepsOperatorExperimental(t *testing.T) {
 	}
 	if exp["sqlite_fts"] != false {
 		t.Errorf("gateway did not disable sqlite_fts: %v", exp)
+	}
+}
+
+// A banner is recognised at the start of the text only: an answer that
+// discusses rate limits is model output, not a refusal.
+func TestAgentDiagnosticMatchesLeadingBannerOnly(t *testing.T) {
+	tests := []struct {
+		text string
+		want bool
+	}{
+		{"Free usage limit reached. Try again later.", true},
+		{"  Authentication required", true},
+		{"Authentication is required for this API.", false},
+		{"Permission denied is a common filesystem error.", false},
+		{"Rate limit headers indicate the remaining quota.", false},
+		{"Rate limits apply to every plan, so I recommend...", false},
+		{"The API returns 429 when you hit a rate limit.", false},
+		{"Here is the answer", false},
+	}
+	for _, tt := range tests {
+		if got := isAgentDiagnostic(tt.text); got != tt.want {
+			t.Errorf("isAgentDiagnostic(%q) = %t, want %t", tt.text, got, tt.want)
+		}
+	}
+	// A partial leading banner must keep buffering; prose must not.
+	if !isAgentDiagnosticPrefix("free usage") {
+		t.Error("a partial banner prefix must stay buffered")
+	}
+	if isAgentDiagnosticPrefix("Rate limits apply") {
+		t.Error("ordinary prose must stop buffering")
 	}
 }
 

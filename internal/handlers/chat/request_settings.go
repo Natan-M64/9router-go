@@ -26,5 +26,11 @@ func (h *ChatHandler) settingsForRequest(ctx context.Context) *db.SettingsData {
 	if h == nil || h.Repo == nil {
 		return nil
 	}
+	// The proxy-pool walk tolerates a request without a context, and the
+	// shared read dereferences it to find the request memo. A missing context
+	// falls back to one direct row read, the behaviour before the memo.
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	return h.Repo.SettingsSharedForRequest(ctx)
 }

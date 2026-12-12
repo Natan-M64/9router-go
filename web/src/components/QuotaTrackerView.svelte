@@ -17,7 +17,7 @@
   import { PROVIDER_CATALOG } from '../lib/providers'
   import { copyToClipboard } from '../lib/clipboard'
   import { emailPrivacy, formatEmailLabel } from '../lib/privacy'
-  import { moveBeforeInList, moveInList } from '../lib/orderList'
+  import { mergeOrder, moveBeforeInList, moveInList } from '../lib/orderList'
   import Toggle from '../lib/ui/Toggle.svelte'
   import { getIconPath } from './connections/types'
   import EditConnectionModal, { type ConnectionUpdate } from './connections/EditConnectionModal.svelte'
@@ -726,10 +726,14 @@
       return []
     }
   }
+  // The rendered list is only the visible subset: a filter or a later page
+  // hides the rest. Fold the new relative order back into the saved order so
+  // an off-page provider never loses its rank.
   function saveProviderOrder(next: string[]): void {
-    providerOrder = next
+    const merged = mergeOrder(providerOrder, next)
+    providerOrder = merged
     try {
-      window.localStorage.setItem(PROVIDER_ORDER_STORAGE_KEY, JSON.stringify(next))
+      window.localStorage.setItem(PROVIDER_ORDER_STORAGE_KEY, JSON.stringify(merged))
     } catch {
       // Private mode or a full quota: the sections still reorder for this visit.
     }
