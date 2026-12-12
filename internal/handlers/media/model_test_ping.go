@@ -117,6 +117,10 @@ func (h *MediaHandler) probeModel(r *http.Request, model, kind string) testModel
 
 	result := readProbeResult(rec, kind)
 	result.LatencyMs = time.Since(start).Milliseconds()
+	// The verdict carries the server's own clock. The dashboard compares it
+	// against the gateway-stamped live-request outcomes, so a probe timestamp
+	// taken from the browser would mix two clocks and mispaint the stale chip.
+	result.TestedAt = time.Now().UTC().Format(time.RFC3339Nano)
 	return result
 }
 
@@ -291,6 +295,10 @@ type testModelResult struct {
 	Error     string `json:"error,omitempty"`
 	Blocked   bool   `json:"blocked,omitempty"`
 	ResetAt   string `json:"resetAt,omitempty"`
+	// TestedAt is when the gateway ran the probe, RFC3339 in the server's
+	// clock. The dashboard compares it with the gateway-stamped live-request
+	// outcomes, so both sides of the staleness check share one clock.
+	TestedAt string `json:"testedAt,omitempty"`
 }
 
 // readProbeResult decides pass or fail from the probe response.

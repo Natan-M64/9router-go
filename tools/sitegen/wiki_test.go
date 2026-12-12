@@ -1098,6 +1098,15 @@ func TestImageSizeReadsRealHeaders(t *testing.T) {
 	}
 	// A missing file must not fail the build: the image renders without a
 	// reserved box, which is a smaller defect than a page that never builds.
+	// A RIFF/WEBP file truncated before the deepest branch's offset must be
+	// rejected, not panic.
+	truncated := filepath.Join(dir, "truncated.webp")
+	if err := os.WriteFile(truncated, []byte("RIFF\x00\x00\x00\x00WEBPVP8 "), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, ok := imageSize(truncated); ok {
+		t.Error("imageSize() accepted a truncated WebP header")
+	}
 	if _, _, ok := imageSize(filepath.Join(dir, "absent.png")); ok {
 		t.Error("imageSize() read a file that does not exist")
 	}

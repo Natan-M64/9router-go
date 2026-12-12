@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"9router/proxy/internal/handlerutil"
+	"9router/proxy/internal/headerquota"
 	"9router/proxy/internal/log"
 	"9router/proxy/internal/middleware"
 	"9router/proxy/internal/observ"
@@ -127,6 +128,7 @@ func (h *ChatHandler) tryForwardWithConnection(f forwardRequestParams) error {
 	// the requested id for logs/usage; wireModel is suffix-free.
 	body, wireModel, thinkingIntent := h.prepareInboundThinking(ctx, provider, model, body, f.Endpoint == "/v1/v1/messages" || f.Endpoint == "/v1/messages")
 	ctx = translator.WithUsageCapture(ctx)
+	ctx = headerquota.WithConnectionID(ctx, connectionID)
 
 	providerCfg, err := h.getProviderConfigCtx(ctx, provider, connData)
 	if err != nil {
@@ -175,7 +177,7 @@ func (h *ChatHandler) tryForwardWithConnection(f forwardRequestParams) error {
 	if apiKey == "" {
 		if providerCfg.DefaultAPIKey != "" {
 			apiKey = providerCfg.DefaultAPIKey
-		} else if !customJSONKeyOptional(connData) && provider != "agy-acp" {
+		} else if !customJSONKeyOptional(connData) && !isACPProvider(provider) {
 			return &upstreamError{StatusCode: http.StatusUnauthorized, Body: []byte(`{"error":{"message":"no API key found","type":"auth_error","code":401}}`)}
 		}
 	}
@@ -768,6 +770,7 @@ func (h *ChatHandler) tryForwardWithConnection(f forwardRequestParams) error {
 			ResponseBuf:    &streamNoteWriter{w: &metrics.ResponseBuf, note: metrics.NoteOutput},
 			StartTime:      start,
 			TTFT:           &metrics.TTFT,
+			ProxyURL:       subprocessProxyURL(connData),
 			WebSearch:      h.WebSearch,
 			WebFetch:       h.WebFetch,
 		}
@@ -847,6 +850,7 @@ func (h *ChatHandler) tryForwardWithConnection(f forwardRequestParams) error {
 					ResponseBuf:    &streamNoteWriter{w: &metrics.ResponseBuf, note: metrics.NoteOutput},
 					StartTime:      start,
 					TTFT:           &metrics.TTFT,
+					ProxyURL:       subprocessProxyURL(connData),
 				}
 				if provider == "agy-acp" {
 					acpData := map[string]any{}

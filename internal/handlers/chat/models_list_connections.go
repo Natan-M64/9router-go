@@ -257,6 +257,12 @@ func (h *ChatHandler) appendConnectionModels(
 				maxOut = live.MaxOutput
 			}
 		}
+		// A custom gateway's catalog entry is keyed by its public prefix, not
+		// by the node's storage id the caps chain is addressed with (upstream
+		// decolua/9router#a0cf3dd6 catalogProvider). It fills only what the
+		// live resolver and the declaration left empty, and runs before the
+		// caps chain so the substring table's floor cannot claim the gap first.
+		ctxLen, maxOut = fillCatalogLimitsByPrefix(ctxLen, maxOut, fullID)
 		// Anything the operator did not declare comes from the same chain that
 		// fills `capabilities` (per-model caps → catalog → substring table), so
 		// context_length / max_completion_tokens can never disagree with it.
@@ -267,6 +273,10 @@ func (h *ChatHandler) appendConnectionModels(
 		if maxOut == 0 {
 			maxOut = caps.MaxOutput
 		}
+		// A custom gateway's catalog entry is keyed by its public prefix, not
+		// by the node's storage id the caps chain used (upstream catalogProvider).
+		// It runs before the substring table so the table's floor cannot claim
+		// the gap first.
 		ctxLen, maxOut = fillTokenLimitGaps(ctxLen, maxOut, modelID, fullID)
 		// A live resolver may publish its own capability block (kiro does:
 		// {thinking, agentic}). Upstream then uses that block verbatim and

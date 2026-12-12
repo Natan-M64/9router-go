@@ -1,9 +1,9 @@
 # Status
 
-Updated 2026-12-01 · Fork `Natan-M64/9router-go` (upstream `luqman-v1/9router-go` / `decolua/9router`)
-Current milestone: **upstream sync 26** ([PR #28](https://github.com/Natan-M64/9router-go/pull/28), `sync/upstream-26`) — 140 upstream commits through `093e17a0`, with the fork's jailbreak keyword switch, atomic project-id write and quota cache seeding re-ported onto upstream's split files. The stale automation draft #25 was closed. Next: merge #28, then let the 12-hour ticks refresh in place.
+Updated 2026-12-11 · Fork `Natan-M64/9router-go` (upstream `luqman-v1/9router-go` / `decolua/9router`)
+Current milestone: **upstream sync 27** ([PR #35](https://github.com/Natan-M64/9router-go/pull/35), `sync/upstream-27`): integrating 45 upstream commits through `e25eb400` over `40ae11f9`. The PR is open; ACP hardening is on the remote branch. Review follow-ups are being validated before merge. Local build and CI gates passed on the follow-ups; browser regression checks and final PR checks remain open. Earlier revisions passed race-enabled integration and PostgreSQL smoke. No image for sync 27 has been published yet.
 
-Fork sync automation is live on `main` in `.github/workflows/upstream-fork-sync.yml`; see [upstream-sync.md](upstream-sync.md) for statuses, guards, publication opt-in (manual `publish` or `UPSTREAM_SYNC_PUBLISH=true`), token scopes, and the release-commit procedure. Guards stop with a warning instead of a red run, publication is gated on `status=ready`, open `sync/*` PRs suppress duplicates, and nothing merges to `main` automatically. The publication path is proven: the PAT-created drafts (#8, #9, #11, #12) triggered their own PR CI, and the conflict guard stopped the `0dfe6347` sync instead of publishing it.
+Fork sync automation is live on `main`; see [upstream-sync.md](upstream-sync.md) for guards, publication and optional auto-merge. The preview for sync 27 reported seven conflicts and required manual integration. Existing conflict markers in the fork's `CHANGELOG.md` predate this sync; the release-owned file is unchanged here.
 
 Last proof: [journal/2026-11.md](journal/2026-11.md).
 Optimization plan: [optimization-roadmap.md](optimization-roadmap.md) · RTK filters: [RTK_FILTERS.md](RTK_FILTERS.md).
