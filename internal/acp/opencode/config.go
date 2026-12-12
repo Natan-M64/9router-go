@@ -293,10 +293,9 @@ func isGatewayRule(rule any) bool {
 // the turn instead of being replaced: overwriting it would silently drop
 // the operator's providers, agents and MCP servers.
 //
-// writeConfig merges the gateway's configuration into the home's copy and
-// returns the merged JSON as well as its path. The content is what the turn
-// hands the CLI through OPENCODE_CONFIG_CONTENT: that source loads after the
-// global file and after any project configuration, so a project-level
+// The merged JSON it returns is what the turn hands the CLI through
+// OPENCODE_CONFIG_CONTENT (see gatewayConfigJSON): that source loads after
+// the global file and after any project configuration, so a project-level
 // opencode.json cannot restore a tool the gateway denied (notably read).
 func writeConfig(home, bridgeURL string) (string, []byte, error) {
 	dir := configDir(home)
@@ -325,6 +324,18 @@ func writeConfig(home, bridgeURL string) (string, []byte, error) {
 		return "", nil, fmt.Errorf("write opencode config: %w", err)
 	}
 	return path, raw, nil
+}
+
+// gatewayConfigJSON is the gateway-owned part of the configuration as the CLI
+// receives it through OPENCODE_CONFIG_CONTENT. Only the gateway's own keys
+// travel — the operator's providers and other settings stay in the file — so
+// the value stays small enough for the process environment.
+func gatewayConfigJSON(bridgeURL string) ([]byte, error) {
+	raw, err := json.Marshal(gatewayConfig(bridgeURL))
+	if err != nil {
+		return nil, fmt.Errorf("marshal gateway config: %w", err)
+	}
+	return raw, nil
 }
 
 // copyServiceRegistrations copies the CLI's managed-service registrations

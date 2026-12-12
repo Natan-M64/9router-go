@@ -117,7 +117,10 @@ func runTurn(ctx context.Context, opts TurnOptions, bin, bare string, prompt []a
 	defer cleanupHome()
 	home = turnHome
 	opts.Home = turnHome
-	_, configContent, err := writeConfig(home, bridgeURL)
+	if _, _, err := writeConfig(home, bridgeURL); err != nil {
+		return err
+	}
+	configContent, err := gatewayConfigJSON(bridgeURL)
 	if err != nil {
 		return err
 	}

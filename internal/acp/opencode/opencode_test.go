@@ -341,6 +341,68 @@ func TestConfigDeniesEverythingButTheClientTools(t *testing.T) {
 // The session database is shared across clients and its search tools have no
 // permission check of their own, so they are disabled through the highest
 // priority document instead.
+// The content handed to the CLI through OPENCODE_CONFIG_CONTENT must be the
+// gateway's own keys only, not the whole merged configuration: the operator's
+// file already carries their settings, and a large value can exceed the
+// process environment's per-variable limit.
+// The gateway disables a few experimental flags; the operator's other
+// experimental settings must survive the merge unchanged.
+func TestMergeConfigKeepsOperatorExperimental(t *testing.T) {
+	existing := map[string]any{"experimental": map[string]any{"some_flag": true, "sqlite_fts": true}}
+	merged := mergeConfig(existing, gatewayConfig(""))
+	exp, ok := merged["experimental"].(map[string]any)
+	if !ok {
+		t.Fatalf("experimental missing: %v", merged["experimental"])
+	}
+	if exp["some_flag"] != true {
+		t.Errorf("operator flag dropped: %v", exp)
+	}
+	if exp["sqlite_fts"] != false {
+		t.Errorf("gateway did not disable sqlite_fts: %v", exp)
+	}
+}
+
+func TestGatewayConfigJSONIsGatewayOwnedOnly(t *testing.T) {
+	raw, err := gatewayConfigJSON("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var cfg map[string]any
+	if err := json.Unmarshal(raw, &cfg); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := cfg["provider"]; ok {
+		t.Error("gateway config content carries the operator's providers")
+	}
+	agents, ok := cfg["agents"].(map[string]any)
+	if !ok {
+		t.Fatalf("agents missing from the content: %s", raw)
+	}
+	if len(agents) != 1 {
+		t.Errorf("agents in the content = %v, want only the gateway agent", agents)
+	}
+	if _, ok := agents[gatewayAgentName]; !ok {
+		t.Errorf("gateway agent missing from the content: %s", raw)
+	}
+}
+
+// Project configuration must be disabled for the turn: the CLI merges MCP
+// servers across documents instead of letting a higher document remove one,
+// so a project-level opencode.json could otherwise add its own servers.
+func TestBuildCommandDisablesProjectConfig(t *testing.T) {
+	t.Setenv("OPENCODE_CONFIG_PROJECT_DISABLE", "")
+	cmd := buildCommand(context.Background(), "opencode", t.TempDir(), TurnOptions{})
+	var values []string
+	for _, entry := range cmd.Env {
+		if k, v, ok := strings.Cut(entry, "="); ok && k == "OPENCODE_CONFIG_PROJECT_DISABLE" {
+			values = append(values, v)
+		}
+	}
+	if len(values) != 1 || values[0] != "true" {
+		t.Errorf("OPENCODE_CONFIG_PROJECT_DISABLE = %v, want [true]", values)
+	}
+}
+
 func TestConfigDisablesSharedStateFeatures(t *testing.T) {
 	raw, err := json.Marshal(gatewayConfig(""))
 	if err != nil {

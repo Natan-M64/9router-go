@@ -16,6 +16,11 @@
   machines, home memory and the project overlay. They are disabled in the
   highest-priority configuration document, so a project config cannot
   re-enable them.
+- Only the gateway's own keys travel through the environment variable, so a
+  large operator configuration cannot exceed the process environment's
+  per-variable limit. Project configuration discovery is disabled for the
+  turn, because the CLI merges MCP servers across documents instead of
+  letting a higher-priority document remove one.
 - Verified with the real CLI under a loopback-only sandbox: the synthetic
   marker stays out of the provider for the direct path, the symlink alias and
   the project-override case, while the declared MCP tool still executes.
