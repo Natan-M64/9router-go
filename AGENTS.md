@@ -349,7 +349,7 @@ Three findings drive the policy:
 | `cross` | `make cross` — all eight release artifacts — then `file`-asserts each artifact's architecture and verifies `SHA256SUMS.txt` | every PR |
 | `portability` | `make cross-check` — the whole-module portability sweep for every `CROSS_TARGETS` pair (§4.F condition 1) | every PR |
 | `windows-service` | `internal/service` tests and the tray binary, on a real Windows runner | every PR |
-| `race` | `-race` on the packages a PR changes; full `./...` on push to `main` and nightly | every PR |
+| `race` | `-race` sharded 3-way (`Race detector (shard K/3)`); a PR races only the packages it changes, split across the shards; full `./...` on push to `main` and nightly | every PR |
 | `integration`, `docker` | the runtime contracts | every PR |
 
 The `cross` + `portability` jobs are not a lighter gate than the old local loop: `cross` runs the same `make cross` the release runs, and `portability` compiles the **whole module** for every target, which is strictly more than the old `./cmd/9router-go/` loop. The difference is only *where the minutes are spent* — and, since 2026-12-12, that they run in parallel instead of serially on one runner.

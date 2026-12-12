@@ -515,11 +515,19 @@ jobs:
   # changes no Go files (docs, web, workflows) races nothing and this job
   # skips its test step in seconds.
   #
-  #   pull_request  changed packages only
+  # Sharding is kept at 3 (the fork's main ruleset requires the
+  # `Race detector (shard K/3)` contexts). A PR's changed packages are
+  # filtered into each shard; a shard that receives none passes in seconds.
+  #
+  #   pull_request  changed packages only, split across the 3 shards
   #   push (main)   ./... (merge backstop)
   #   schedule      ./... (nightly)
   race:
-    name: Race detector
+    name: Race detector (shard ${{ matrix.shard }}/3)
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -624,14 +632,29 @@ jobs:
           printf '%s\n' ${PKGS}
 
       # The split on the run line below is intentional, for the same reason
-      # as in the resolution step above.
+      # as in the resolution step above. A full sweep delegates to the shard
+      # script; a changed-package list is filtered to this shard's packages,
+      # and a shard that receives none has nothing to race.
       - name: Test with race detector
         if: steps.pkgs.outputs.pkgs != ''
         env:
           PKGS: ${{ steps.pkgs.outputs.pkgs }}
+          EVENT_NAME: ${{ github.event_name }}
         run: |
+          set -euo pipefail
+          if [ "${PKGS}" = "./..." ]; then
+            bash scripts/ci-go-shard.sh ${{ matrix.shard }} 3 race
+            exit 0
+          fi
+          SHARD_LIST="$(bash scripts/ci-shard.sh ${{ matrix.shard }} 3 | sort -u)"
           # shellcheck disable=SC2086
-          go test -race -count=1 -timeout 20m ${PKGS}
+          SELECTED="$(printf '%s\n' ${PKGS} | sort -u | comm -12 - <(printf '%s\n' "${SHARD_LIST}") | tr '\n' ' ')"
+          if [ -z "${SELECTED// /}" ]; then
+            echo "race scope: no changed package in shard ${{ matrix.shard }}/3"
+            exit 0
+          fi
+          # shellcheck disable=SC2086
+          go test -race -count=1 -timeout 20m ${SELECTED}
 
   # ROADMAP §4 asks for a coverage profile CI publishes *and* a non-regression
   # rule; the profile is the artifact and scripts/coverage-gate.sh compares the
