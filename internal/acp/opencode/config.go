@@ -65,10 +65,17 @@ const gatewayAgentName = "9router-gateway"
 // then falls back to the shared anonymous key whose free-tier bucket is the
 // first thing to exhaust — the same model that answers when the CLI runs
 // directly refuses with the free-usage limit through the gateway. Denying
-// the dangerous tools by name keeps the confinement without trading away
-// the operator's identity: read stays allowed (the turn home holds only
-// copies), except for the CLI's own state and registrations, which carry
-// the managed-service password and must never reach the model.
+// the dangerous tools by name keeps the confinement without trading away the
+// operator's identity.
+//
+// read is the one action denied universally. A path rule is matched against
+// the name the caller supplies, so a symlink or alias resolving to a
+// credential file is not covered — verified against opencode 2.5.1, where a
+// selective rule blocked the direct name and let the same file through a
+// symlink. A universal read deny is different in kind: the CLI drops the tool
+// from its dispatch tables, so no resource name can reach it. It does not
+// block the reads the CLI itself performs while resolving the signed-in
+// connection, so the operator's identity survives.
 func gatewayAgentPermissions() []map[string]any {
 	rules := []map[string]any{
 		{"action": "shell", "resource": "*", "effect": "deny"},
@@ -82,11 +89,9 @@ func gatewayAgentPermissions() []map[string]any {
 		{"action": "question", "resource": "*", "effect": "deny"},
 		{"action": "skill", "resource": "*", "effect": "deny"},
 		{"action": "external_directory", "resource": "*", "effect": "deny"},
-		{"action": "read", "resource": "**/service*.json", "effect": "deny"},
-		{"action": "read", "resource": "**/.local/state/**", "effect": "deny"},
-		{"action": "read", "resource": "*.env", "effect": "deny"},
-		{"action": "read", "resource": "*.env.*", "effect": "deny"},
-		{"action": "read", "resource": "*.env.example", "effect": "allow"},
+		// read is denied universally — see above. A later "allow" for read
+		// would restore dispatch and reopen the alias bypass.
+		{"action": "read", "resource": "*", "effect": "deny"},
 		{"action": toolServerName + "_*", "resource": "*", "effect": "allow"},
 	}
 	return rules
@@ -96,6 +101,18 @@ func gatewayConfig(bridgeURL string) map[string]any {
 	cfg := map[string]any{
 		// The agent has no business updating the CLI itself.
 		"update": "disable",
+		// Turn off the CLI features that reach state outside the turn:
+		// session search reads the shared session database (other clients'
+		// prompts included) and has no permission check of its own; machines
+		// and home memory widen the reachable filesystem; project overlay
+		// loads a per-project config dir. Disabled here, in the highest
+		// priority document, so a project config cannot turn them back on.
+		"experimental": map[string]any{
+			"sqlite_fts":      false,
+			"machines":        false,
+			"home_memory":     false,
+			"project_overlay": false,
+		},
 		// The gateway runs a fresh session per turn; the CLI's own background
 		// features (automations, snapshots) only add work and state.
 		"automations": false,
@@ -154,10 +171,33 @@ func mergeConfig(existing, gateway map[string]any) map[string]any {
 			out[k] = mergeAgents(existing["agents"], v)
 			continue
 		}
+		if k == "experimental" {
+			// Merge rather than replace: the gateway disables a few flags, the
+			// operator's other experimental settings travel unchanged.
+			out[k] = mergeMaps(existing["experimental"], v)
+			continue
+		}
 		// "mcp" is set wholesale: stripGatewayOwn already removed the
 		// operator's servers, so what lands here is only the gateway's own
 		// tool bridge (and nothing at all for a text-only turn).
 		out[k] = v
+	}
+	return out
+}
+
+// mergeMaps overlays gateway keys on the operator's map, keeping the
+// operator's other keys.
+func mergeMaps(existing, gateway any) any {
+	out := map[string]any{}
+	if m, ok := existing.(map[string]any); ok {
+		for k, v := range m {
+			out[k] = v
+		}
+	}
+	if m, ok := gateway.(map[string]any); ok {
+		for k, v := range m {
+			out[k] = v
+		}
 	}
 	return out
 }
@@ -252,10 +292,16 @@ func isGatewayRule(rule any) bool {
 // A configuration the operator wrote but the gateway cannot parse refuses
 // the turn instead of being replaced: overwriting it would silently drop
 // the operator's providers, agents and MCP servers.
-func writeConfig(home, bridgeURL string) (string, error) {
+//
+// writeConfig merges the gateway's configuration into the home's copy and
+// returns the merged JSON as well as its path. The content is what the turn
+// hands the CLI through OPENCODE_CONFIG_CONTENT: that source loads after the
+// global file and after any project configuration, so a project-level
+// opencode.json cannot restore a tool the gateway denied (notably read).
+func writeConfig(home, bridgeURL string) (string, []byte, error) {
 	dir := configDir(home)
 	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return "", fmt.Errorf("create opencode config dir: %w", err)
+		return "", nil, fmt.Errorf("create opencode config dir: %w", err)
 	}
 	path := configPath(home)
 
@@ -263,22 +309,22 @@ func writeConfig(home, bridgeURL string) (string, error) {
 	switch raw, err := os.ReadFile(path); {
 	case err == nil:
 		if err := json.Unmarshal(raw, &existing); err != nil {
-			return "", fmt.Errorf("parse opencode config %s: %w (refusing to overwrite the operator's configuration)", path, err)
+			return "", nil, fmt.Errorf("parse opencode config %s: %w (refusing to overwrite the operator's configuration)", path, err)
 		}
 	case errors.Is(err, fs.ErrNotExist):
 		// First turn in this home: nothing to merge into.
 	default:
-		return "", fmt.Errorf("read opencode config: %w", err)
+		return "", nil, fmt.Errorf("read opencode config: %w", err)
 	}
 	merged := mergeConfig(existing, gatewayConfig(bridgeURL))
 	raw, err := json.MarshalIndent(merged, "", "  ")
 	if err != nil {
-		return "", fmt.Errorf("marshal opencode config: %w", err)
+		return "", nil, fmt.Errorf("marshal opencode config: %w", err)
 	}
 	if err := atomicfile.WriteFile(path, raw, 0o600); err != nil {
-		return "", fmt.Errorf("write opencode config: %w", err)
+		return "", nil, fmt.Errorf("write opencode config: %w", err)
 	}
-	return path, nil
+	return path, raw, nil
 }
 
 // copyServiceRegistrations copies the CLI's managed-service registrations
