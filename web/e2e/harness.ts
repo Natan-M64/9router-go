@@ -51,18 +51,36 @@ export interface Dashboard {
  * each file in its own process: two suites booting on one port would race, and
  * the loser's `afterAll` would close a browser the winner was still driving.
  */
+/**
+ * Ports are declared per file, and several files share one: that is safe only
+ * while `bun test` runs the files of a run one at a time. When a run is split
+ * into shards that execute concurrently, two shards can hold files with the
+ * same number, so each shard is shifted into its own band instead of rewriting
+ * every declaration. The shift is 1000, far above the ~150-port span the files
+ * declare, so two bands cannot overlap.
+ */
+const PORT_OFFSET = Number(process.env.E2E_PORT_OFFSET ?? '0')
+
+/**
+ * Shifts a port into this run's band. Test files declare their own gateway and
+ * fake-upstream ports; a sharded run needs the two namespaces shifted together
+ * so a band stays internally consistent.
+ */
+export const e2ePort = (port: number): number => port + PORT_OFFSET
+
 export async function startDashboard(port: number): Promise<Dashboard> {
   if (!existsSync(BINARY)) {
     throw new Error(`gateway binary not found at ${BINARY}; build it before running the e2e suite`)
   }
 
+  const actualPort = port + PORT_OFFSET
   const dataDir = mkdtempSync(join(tmpdir(), '9router-e2e-'))
   const server = spawn(BINARY, [], {
     cwd: REPO_ROOT,
     env: {
       ...process.env,
       DATA_DIR: dataDir,
-      PORT: String(port),
+      PORT: String(actualPort),
       INITIAL_PASSWORD: PASSWORD,
       // Token savers rewrite the prompt upstream, which would make byte-level
       // assertions on proxied bodies fail for reasons unrelated to this suite.
@@ -73,7 +91,7 @@ export async function startDashboard(port: number): Promise<Dashboard> {
     stdio: 'ignore',
   })
 
-  const baseURL = `http://127.0.0.1:${port}`
+  const baseURL = `http://127.0.0.1:${actualPort}`
   await waitForServer(baseURL, server)
 
   const browser: Browser = await chromium.launch()
