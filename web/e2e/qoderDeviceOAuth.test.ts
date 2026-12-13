@@ -49,16 +49,16 @@ let page: Page
  * Both routes are browser-level: nothing reaches the gateway, so no Qoder
  * host is contacted and the assertions stay hermetic.
  */
-function interceptDeviceFlow(): { starts: Request[] } {
+async function interceptDeviceFlow(): Promise<{ starts: Request[] }> {
   const starts: Request[] = []
   const json = (body: unknown) => ({ status: 200, contentType: 'application/json', body: JSON.stringify(body) })
 
-  page.route('**/api/oauth/device/start', async (route) => {
+  await page.route('**/api/oauth/device/start', async (route) => {
     starts.push(route.request())
     await route.fulfill(json(DEVICE_START_BODY))
   })
   // Anything that is not authorized/error keeps the modal open.
-  page.route('**/api/oauth/device/poll', (route) => route.fulfill(json({ status: 'pending' })))
+  await page.route('**/api/oauth/device/poll', (route) => route.fulfill(json({ status: 'pending' })))
 
   return { starts }
 }
@@ -74,7 +74,7 @@ afterAll(async () => {
 
 describe('qoder device oauth', () => {
   test('the OAuth button on qoder-cn starts the device flow', async () => {
-    const hits = interceptDeviceFlow()
+    const hits = await interceptDeviceFlow()
 
     await page.goto(`${app.baseURL}/dashboard/providers/${PROVIDER_ID}`)
     // The icon ligature ("lock") is part of the accessible name, so the match
@@ -84,7 +84,11 @@ describe('qoder device oauth', () => {
     // handleAddConnectionClick drives.
     const oauthButton = page.getByRole('button', { name: 'OAuth' }).first()
     await oauthButton.waitFor({ state: 'visible', timeout: 30_000 })
+    const startResponse = page.waitForResponse((response) =>
+      response.url().endsWith('/api/oauth/device/start') && response.request().method() === 'POST',
+    )
     await oauthButton.click()
+    await startResponse
 
     // The button called the device endpoint for this provider — the request
     // the broken gate never made.
