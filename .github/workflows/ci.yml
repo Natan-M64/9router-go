@@ -426,9 +426,42 @@ jobs:
           fi
           bunx playwright install-deps chromium || true
 
-      - name: Dashboard E2E
+      # Four shards in one job. `bun test` runs the files of a run one at a
+      # time, and several files declare the same dashboard port, so concurrent
+      # runs are only safe when each one owns a port band: E2E_PORT_OFFSET
+      # shifts both the gateway ports and the fake-upstream ports
+      # (web/e2e/harness.ts). 1000 is far above the ~150-port span the files
+      # declare. The job keeps its single `Dashboard E2E` check name, so the
+      # branch ruleset does not change.
+      #
+      # --timeout=15000: every file boots its own gateway and Chromium before
+      # its first assertion, measured at ~4.4s alone. Four of those boots on
+      # one runner pushed that startup past bun's 5s default and failed a
+      # test whose body is three locator counts (leastBusyStrategy), so the
+      # bound covers startup under shard contention, not a slower assertion.
+      # `bun run e2e` stays on the 5s default, which keeps the serial local
+      # run strict. Shard union verified equal to the serial suite: 181 tests
+      # across 71 files either way.
+      - name: Dashboard E2E (4 shards)
         working-directory: web
-        run: bun run e2e
+        run: |
+          set -euo pipefail
+          pids=""
+          for k in 1 2 3 4; do
+            E2E_PORT_OFFSET=$(( (k - 1) * 1000 )) \
+              bun test e2e/ --shard="$k/4" --timeout=15000 > "${RUNNER_TEMP}/e2e-${k}.log" 2>&1 &
+            pids="${pids} $!"
+          done
+          rc=0
+          for pid in ${pids}; do
+            wait "${pid}" || rc=1
+          done
+          for k in 1 2 3 4; do
+            echo "::group::Dashboard E2E shard ${k}/4"
+            cat "${RUNNER_TEMP}/e2e-${k}.log"
+            echo "::endgroup::"
+          done
+          exit "${rc}"
 
   # `internal/service` picks which init system owns the gateway on the running
   # machine, so it is the one package full of runtime.GOOS branches — and the

@@ -24,7 +24,7 @@ import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
 import type { Page } from '@playwright/test'
 
 import { parseCustomModelsResponse } from '../src/lib/customModels'
-import { startDashboard, type Dashboard } from './harness'
+import { e2ePort, startDashboard, type Dashboard } from './harness'
 
 /** Already owned by a model alias when the import runs. */
 const ALIASED_ID = 'claude-opus-4-6'
@@ -32,7 +32,7 @@ const ALIASED_ID = 'claude-opus-4-6'
 const FRESH_ID = 'zzz-fresh-model'
 
 const PORT = 20441
-const UPSTREAM_PORT = 20442
+const UPSTREAM_PORT = e2ePort(20442)
 
 const NODE_SUFFIX = 'e2eimportconflict'
 const NODE_ID = `openai-compatible-chat-${NODE_SUFFIX}`
