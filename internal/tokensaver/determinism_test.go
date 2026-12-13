@@ -56,11 +56,12 @@ func TestTokensaverSystemPromptsAreDeterministic(t *testing.T) {
 		{
 			name: "rtk tool message compression",
 			call: func() ([]byte, bool) {
-				content := strings.Repeat(" 1\tfunc example() {\n 2\t\tline := 1\n 3\t\treturn\n 4\t}\n", 30)
+				content := "  main\n* feature/rtk\n  release\n" + strings.Repeat("noise line\n", 200)
 				body := []byte(`{
 					"model": "gpt-4o",
 					"messages": [
 						{"role": "user", "content": "view file"},
+						{"role": "assistant", "tool_calls": [{"id":"call_1","type":"function","function":{"name":"bash","arguments":"{\"command\":\"git branch\"}"}}]},
 						{"role": "tool", "tool_call_id": "call_1", "content": ` + strconv.Quote(content) + `}
 					],
 					"temperature": 0.5,

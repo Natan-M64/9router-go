@@ -24,6 +24,8 @@ func TestCodex62ModelsParity(t *testing.T) {
 		model  string
 		wantCW int
 	}{
+		{"gpt-6.3-astra", 272000},
+		{"gpt-6.3-astra[1m]", codexExtendedContextWindow},
 		{"gpt-6.2-sol", 272000},
 		{"gpt-6.2-astra", 272000},
 		{"gpt-6.2-sol[1m]", codexExtendedContextWindow},

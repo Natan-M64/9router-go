@@ -17,6 +17,26 @@ import (
 	"9router/proxy/internal/providers"
 )
 
+func ucComboErrorParts(err error) (string, int) {
+	var ucErr *ucMediaError
+	if errors.As(err, &ucErr) {
+		return ucErr.message, ucErr.status
+	}
+	return err.Error(), http.StatusBadGateway
+}
+
+func sttComboErrorParts(err error) (string, int) {
+	var liveErr *liveSTTError
+	if errors.As(err, &liveErr) {
+		return liveErr.message, liveErr.status
+	}
+	var codexErr *codexSTTError
+	if errors.As(err, &codexErr) {
+		return codexErr.message, codexErr.status
+	}
+	return err.Error(), http.StatusBadGateway
+}
+
 func (h *MediaHandler) forwardMediaRequest(w http.ResponseWriter, r *http.Request, body []byte, defaultModel, endpoint string) {
 	if handlerutil.GetServiceKind(r.Context()) == "" {
 		r = r.WithContext(handlerutil.WithServiceKind(r.Context(), kindFromEndpoint(endpoint)))
@@ -86,6 +106,7 @@ func (h *MediaHandler) forwardMediaRequest(w http.ResponseWriter, r *http.Reques
 		for _, entry := range modelInfo.ComboModels {
 			subInfo, err := h.ChatH.ResolveModel(r.Context(), entry)
 			if err != nil {
+				lastErr, lastStatus = err.Error(), http.StatusBadGateway
 				continue
 			}
 			if endpoint == "/v1/search" && subInfo.Provider == "antigravity" {
@@ -109,7 +130,7 @@ func (h *MediaHandler) forwardMediaRequest(w http.ResponseWriter, r *http.Reques
 				if err := h.handleAntigravityImage(w, r, body, subInfo); err == nil {
 					return
 				} else {
-					lastErr = err.Error()
+					lastErr, lastStatus = err.Error(), http.StatusBadGateway
 					continue
 				}
 			}
@@ -120,7 +141,7 @@ func (h *MediaHandler) forwardMediaRequest(w http.ResponseWriter, r *http.Reques
 				if err := h.handleGeminiImage(w, r, body, subInfo); err == nil {
 					return
 				} else {
-					lastErr = err.Error()
+					lastErr, lastStatus = err.Error(), http.StatusBadGateway
 					continue
 				}
 			}
@@ -130,7 +151,7 @@ func (h *MediaHandler) forwardMediaRequest(w http.ResponseWriter, r *http.Reques
 				if err := h.handleCodexImage(w, r, body, subInfo); err == nil {
 					return
 				} else {
-					lastErr = err.Error()
+					lastErr, lastStatus = err.Error(), http.StatusBadGateway
 					continue
 				}
 			}
@@ -141,7 +162,7 @@ func (h *MediaHandler) forwardMediaRequest(w http.ResponseWriter, r *http.Reques
 				if err := h.handleCloudflareImage(w, r, body, subInfo); err == nil {
 					return
 				} else {
-					lastErr = err.Error()
+					lastErr, lastStatus = err.Error(), http.StatusBadGateway
 					continue
 				}
 			}
@@ -153,8 +174,7 @@ func (h *MediaHandler) forwardMediaRequest(w http.ResponseWriter, r *http.Reques
 				if err := h.handleHFImage(w, r, body, subInfo); err == nil {
 					return
 				} else {
-					lastErr = err.Error()
-					lastStatus = http.StatusBadGateway
+					lastErr, lastStatus = err.Error(), http.StatusBadGateway
 					var statusErr *mediaStatusError
 					if errors.As(err, &statusErr) {
 						lastStatus = statusErr.Status
@@ -167,7 +187,7 @@ func (h *MediaHandler) forwardMediaRequest(w http.ResponseWriter, r *http.Reques
 				if err := h.handleAntigravitySTT(w, r, body, subInfo); err == nil {
 					return
 				} else {
-					lastErr = err.Error()
+					lastErr, lastStatus = err.Error(), http.StatusBadGateway
 					continue
 				}
 			}
@@ -177,7 +197,7 @@ func (h *MediaHandler) forwardMediaRequest(w http.ResponseWriter, r *http.Reques
 				if err := h.handleElevenLabsSTT(w, r, body, subInfo); err == nil {
 					return
 				} else {
-					lastErr = err.Error()
+					lastErr, lastStatus = err.Error(), http.StatusBadGateway
 					continue
 				}
 			}
@@ -189,24 +209,101 @@ func (h *MediaHandler) forwardMediaRequest(w http.ResponseWriter, r *http.Reques
 				if err := h.handleGeminiLiveSTT(w, r, body, subInfo); err == nil {
 					return
 				} else {
-					lastErr = err.Error()
+					lastErr, lastStatus = sttComboErrorParts(err)
 					continue
 				}
 			}
 
+			// UC web image: the persona image API needs a minted Clerk session,
+			// not a bearer key, so the generic forward cannot reach it.
+			if isImageEndpoint(endpoint) && (subInfo.Provider == "uc-web" || subInfo.Provider == "uc") {
+				laneErr := h.handleUcWebImage(w, r, body, subInfo)
+				if laneErr == nil {
+					return
+				}
+				lastErr, lastStatus = ucComboErrorParts(laneErr)
+				continue
+			}
+
+			// UC web video: generation posts to the persona video API and polls
+			// the result URL, so it shares the image lane's session plumbing.
+			if isVideoCreateEndpoint(endpoint) && (subInfo.Provider == "uc-web" || subInfo.Provider == "uc") {
+				laneErr := h.handleUcWebVideo(w, r, body, subInfo)
+				if laneErr == nil {
+					return
+				}
+				lastErr, lastStatus = ucComboErrorParts(laneErr)
+				continue
+			}
+
+			// veoaifree.com free tier: WordPress AJAX with a scraped CSRF
+			// nonce, not an OpenAI-compatible endpoint.
+			if isImageEndpoint(endpoint) && (subInfo.Provider == "veoaifree-web" || subInfo.Provider == "veo-free") {
+				laneErr := h.handleVeoFreeWebImage(w, r, body, subInfo)
+				if laneErr == nil {
+					return
+				}
+				lastErr, lastStatus = laneErr.Error(), http.StatusBadGateway
+				continue
+			}
+			if isVideoCreateEndpoint(endpoint) && (subInfo.Provider == "veoaifree-web" || subInfo.Provider == "veo-free") {
+				laneErr := h.handleVeoFreeWebVideo(w, r, body, subInfo)
+				if laneErr == nil {
+					return
+				}
+				lastErr, lastStatus = laneErr.Error(), http.StatusBadGateway
+				continue
+			}
+
+			// grok.com Imagine: the Cloudflare-gated conversations/new endpoint
+			// and the assets.grok.com download live in the chat executor's
+			// transport, so the lane delegates there.
+			if isImageEndpoint(endpoint) && (subInfo.Provider == "grok-web" || subInfo.Provider == "gw") {
+				laneErr := h.handleGrokWebImage(w, r, body, subInfo)
+				if laneErr == nil {
+					return
+				}
+				lastErr, lastStatus = laneErr.Error(), http.StatusBadGateway
+				continue
+			}
+			if isVideoCreateEndpoint(endpoint) && (subInfo.Provider == "grok-web" || subInfo.Provider == "gw") {
+				laneErr := h.handleGrokWebVideo(w, r, body, subInfo)
+				if laneErr == nil {
+					return
+				}
+				lastErr, lastStatus = laneErr.Error(), http.StatusBadGateway
+				continue
+			}
+
+			// Codex OAuth transcription: a fixed ChatGPT endpoint addressed with
+			// the Codex account's own identity, and only the model "transcribe"
+			// is valid on it.
+			if isTranscriptionEndpoint(endpoint) && (subInfo.Provider == "codex" || subInfo.Provider == "cx") {
+				if subInfo.Model != codexSTTModel {
+					lastErr, lastStatus = codexSTTModelHintMsg, http.StatusBadRequest
+					continue
+				}
+				laneErr := h.handleCodexSTT(w, r, body, subInfo)
+				if laneErr == nil {
+					return
+				}
+				lastErr, lastStatus = sttComboErrorParts(laneErr)
+				continue
+			}
+
 			conn, connData, err := h.ChatH.GetBestConnectionWithContext(r.Context(), subInfo.Provider, subInfo.ConnectionID, nil, subInfo.Model)
 			if err != nil || conn == nil {
-				lastErr = fmt.Sprintf("no connection for %s", subInfo.Provider)
+				lastErr, lastStatus = fmt.Sprintf("no connection for %s", subInfo.Provider), http.StatusBadGateway
 				continue
 			}
 			providerCfg, err := h.ChatH.GetProviderConfig(subInfo.Provider, connData)
 			if err != nil {
-				lastErr = err.Error()
+				lastErr, lastStatus = err.Error(), http.StatusBadGateway
 				continue
 			}
 			apiKey := chat.ExtractAPIKey(connData)
 			if apiKey == "" {
-				lastErr = "no API key"
+				lastErr, lastStatus = "no API key", http.StatusBadGateway
 				continue
 			}
 
@@ -222,13 +319,13 @@ func (h *MediaHandler) forwardMediaRequest(w http.ResponseWriter, r *http.Reques
 			// vendor never serves (tavily got api.tavily.com/search/v1/search,
 			// serper got google.serper.dev/v1/search). Each vendor publishes its
 			// own search/fetch URL and verb in the registry.
-			targetURL := strings.TrimRight(providerCfg.BaseURL, "/") + endpoint
+			targetURL := mediaForwardURL(providerCfg, connData, endpoint)
 			method := r.Method
 			switch endpoint {
 			case "/v1/search":
 				targetURL, err = resolveSearchURL(providerCfg, connData.ProviderSpecificData, targetURL)
 				if err != nil {
-					lastErr = err.Error()
+					lastErr, lastStatus = err.Error(), http.StatusBadGateway
 					continue
 				}
 				method = strings.ToUpper(providerCfg.SearchMethod)
@@ -261,8 +358,7 @@ func (h *MediaHandler) forwardMediaRequest(w http.ResponseWriter, r *http.Reques
 			if endpoint == "/v1/search" && providerCfg.SearchMethod == "GET" && subInfo.Provider == "brave-search" {
 				braveURL, err := braveSearchParams(targetURL, body)
 				if err != nil {
-					lastErr = err.Error()
-					lastStatus = http.StatusBadRequest
+					lastErr, lastStatus = err.Error(), http.StatusBadRequest
 					continue
 				}
 				targetURL = braveURL
@@ -271,8 +367,7 @@ func (h *MediaHandler) forwardMediaRequest(w http.ResponseWriter, r *http.Reques
 			if endpoint == "/v1/search" && providerCfg.SearchMethod == "GET" && subInfo.Provider == "specstream" {
 				specstreamURL, serr := specstreamSearchParams(targetURL, body)
 				if serr != nil {
-					lastErr = serr.Error()
-					lastStatus = http.StatusBadRequest
+					lastErr, lastStatus = serr.Error(), http.StatusBadRequest
 					continue
 				}
 				targetURL = specstreamURL
@@ -280,16 +375,26 @@ func (h *MediaHandler) forwardMediaRequest(w http.ResponseWriter, r *http.Reques
 			}
 			req, err := http.NewRequestWithContext(r.Context(), method, targetURL, bytes.NewReader(finalBody))
 			if err != nil {
-				lastErr = err.Error()
+				lastErr, lastStatus = err.Error(), http.StatusBadGateway
 				continue
 			}
-			for k, v := range r.Header {
-				req.Header[k] = v
+			// Start from the caller's headers, but drop the credentials that belong to
+			// the gateway rather than the upstream provider. Provider auth is set
+			// on the next line, so a provider authenticating on another header
+			// cannot receive the gateway key or the caller's cookies.
+			req.Header = r.Header.Clone()
+			req.Header.Del("Host")
+			req.Header.Del("Content-Length")
+			req.Header.Del("Authorization")
+			req.Header.Del("Cookie")
+			req.Header.Del("Proxy-Authorization")
+			for k, v := range providerCfg.StaticHeaders {
+				req.Header.Set(k, v)
 			}
 			handlerutil.SetAuthHeader(req, apiKey, providerCfg.AuthHeader, providerCfg.AuthScheme)
 			client, clientErr := h.ChatH.GetClientForConnection(connData)
 			if clientErr != nil {
-				lastErr = clientErr.Error()
+				lastErr, lastStatus = clientErr.Error(), http.StatusBadGateway
 				continue
 			}
 			// The client is the chat handler's shared one; guard its redirects
@@ -306,7 +411,7 @@ func (h *MediaHandler) forwardMediaRequest(w http.ResponseWriter, r *http.Reques
 					handlerutil.WriteJSONError(w, 499, "client closed request")
 					return
 				}
-				lastErr = err.Error()
+				lastErr, lastStatus = err.Error(), http.StatusBadGateway
 				continue
 			}
 			if resp.StatusCode >= 400 {
@@ -321,12 +426,10 @@ func (h *MediaHandler) forwardMediaRequest(w http.ResponseWriter, r *http.Reques
 				// billable video creation must not rotate on 5xx — the job
 				// may already exist upstream. Auth/quota errors rotate.
 				if isVideoCreateEndpoint(endpoint) && resp.StatusCode >= 500 {
-					lastErr = fmt.Sprintf("upstream status %d: %s", resp.StatusCode, errText[:min(200, len(errText))])
-					lastStatus = resp.StatusCode
+					lastErr, lastStatus = fmt.Sprintf("upstream status %d: %s", resp.StatusCode, errText[:min(200, len(errText))]), resp.StatusCode
 					break
 				}
-				lastErr = fmt.Sprintf("upstream status %d: %s", resp.StatusCode, errText[:min(200, len(errText))])
-				lastStatus = resp.StatusCode
+				lastErr, lastStatus = fmt.Sprintf("upstream status %d: %s", resp.StatusCode, errText[:min(200, len(errText))]), resp.StatusCode
 				continue
 			}
 			defer func() { _ = resp.Body.Close() }()

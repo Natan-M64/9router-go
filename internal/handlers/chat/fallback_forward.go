@@ -142,6 +142,13 @@ func (h *ChatHandler) tryForwardWithConnection(f forwardRequestParams) error {
 	if claudeMessagesRequest(endpoint) {
 		providerCfg = withClaudeMessagesLane(providerCfg, connData)
 	}
+	// The client's Responses body may still be unconverted: a combo resolved a
+	// Responses-native first member, so newResponsesContext left it untouched.
+	// Convert it here for every member that cannot answer in Responses.
+	ctx, body, err = ensureResponsesChatBody(ctx, provider, wireModel, providerCfg, body)
+	if err != nil {
+		return err
+	}
 	// anthropic-compatible nodes fronting a Claude model need Anthropic-Beta flags (parity #3797).
 	// WithStaticHeader copies the config and the map, so the shared registry entry is never mutated.
 	if (provider == "claude" || strings.HasPrefix(provider, "anthropic-compatible-") || strings.HasPrefix(provider, "anthropic")) && strings.HasPrefix(model, "claude-") {
@@ -1140,18 +1147,10 @@ func (h *ChatHandler) tryForwardWithConnection(f forwardRequestParams) error {
 }
 
 // shouldSanitizeOpenAITools reports whether Gemini-style tool schema sanitization
-// (which strips JSON Schema keywords like additionalProperties) should run for
-// this upstream provider. OpenAI and Codex upstreams require additionalProperties:false
-// on strict schemas, so they must not have it stripped.
-func shouldSanitizeOpenAITools(provider string, cfg *providers.ProviderConfig) bool {
-	if cfg != nil && cfg.IsGeminiOpenAICompat() {
-		return true
-	}
-	if provider == "codex" || provider == "openai" || provider == "azure" || provider == "azure-openai" || strings.HasPrefix(provider, "openai-") {
-		return false
-	}
-	if cfg != nil && cfg.Format == "openai-responses" {
-		return false
-	}
-	return true
+// should run for this upstream. The sanitizer removes JSON Schema keywords such
+// as additionalProperties; only the Gemini OpenAI-compatible wire needs that
+// cleanup. OpenAI Chat Completions and Responses wires require strict schemas to
+// retain additionalProperties: false.
+func shouldSanitizeOpenAITools(_ string, cfg *providers.ProviderConfig) bool {
+	return cfg != nil && cfg.IsGeminiOpenAICompat()
 }

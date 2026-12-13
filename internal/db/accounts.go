@@ -2,7 +2,7 @@ package db
 
 import (
 	"context"
-	"database/sql"
+	jsonraw "encoding/json"
 	json "encoding/json/v2"
 	"fmt"
 	"strings"
@@ -193,7 +193,7 @@ func (r *Repo) ClearConnectionModelLocks(ctx context.Context, connID string) err
 func (r *Repo) IsConnectionModelLocked(ctx context.Context, connID, model string) (bool, error) {
 	var rawData string
 	err := r.db.QueryRowContext(ctx, "SELECT data FROM providerConnections WHERE id = ?", connID).Scan(&rawData)
-	if err == sql.ErrNoRows {
+	if isNoRows(err) {
 		return false, nil
 	}
 	if err != nil {
@@ -371,24 +371,124 @@ func (r *Repo) IsProviderAvailable(ctx context.Context, provider, model string) 
 //   - provider="" and model="" → all connections
 //   - model="" → all connections for provider
 //   - both set → specific provider + model on all its connections
+//
+// The rate-limit cooldown (rateLimitedUntil, backoffLevel) is cleared by the
+// same call. It is the field the selector skips an account on, so a reset that
+// left it behind reported success while every later request still answered
+// "all in cooldown" until the original window expired. A ban park
+// (accountLockedUntil) is deliberately kept: it is an escalating-ladder
+// verdict on the account, and an operator reset must not hand a banned
+// account back to rotation.
 func (r *Repo) ResetProviderHealth(ctx context.Context, provider, model string) error {
-	if provider == "" && model == "" {
-		return r.clearAllModelLocks(ctx)
-	}
 	if model == "" {
-		return r.clearProviderModelLocks(ctx, provider)
+		return r.clearBroadHealth(ctx, provider)
 	}
 	return r.clearSpecificModelLock(ctx, provider, model)
 }
 
-// listConnectionData drains a providerConnections id/data query and closes
-// its rows before returning. The clear*ModelLocks helpers write per row
-// (clearConnectionModelLocks / Exec), and a nested pool checkout while the
-// SELECT rows are still open can deadlock the pool the same way
-// GetProviderConnections did: the writer waits for a connection the open
-// rows will never release. Collect first, then write.
-func (r *Repo) listConnectionData(query string, args ...any) ([]struct{ id, data string }, error) {
-	rows, err := r.db.QueryContext(context.Background(), query, args...)
+// clearBroadHealth snapshots the rows before writing to avoid exhausting small pools.
+func (r *Repo) clearBroadHealth(ctx context.Context, provider string) error {
+	query := "SELECT id, data FROM providerConnections"
+	var args []any
+	if provider != "" {
+		query += " WHERE provider = ?"
+		args = append(args, provider)
+	}
+	pairs, err := r.listConnectionData(ctx, query, args...)
+	if err != nil {
+		return err
+	}
+	for _, p := range pairs {
+		if err := r.clearBroadConnectionHealth(ctx, p.id, provider, p.data); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// The snapshot defines which locks the operator asked to clear. A retry never
+// clears a newly written or changed lock, and retains its shared backoff.
+func (r *Repo) clearBroadConnectionHealth(ctx context.Context, id, provider, snapshot string) error {
+	var original map[string]jsonraw.RawMessage
+	if err := json.Unmarshal([]byte(snapshot), &original); err != nil || original == nil {
+		return fmt.Errorf("decode connection %s: invalid JSON object", id)
+	}
+	data := snapshot
+	for range 8 {
+		var fields map[string]jsonraw.RawMessage
+		if err := json.Unmarshal([]byte(data), &fields); err != nil || fields == nil {
+			return fmt.Errorf("decode connection %s: invalid JSON object", id)
+		}
+		changedLock := false
+		for key, value := range fields {
+			if !strings.HasPrefix(key, modelLockPrefix) || len(key) == len(modelLockPrefix) {
+				continue
+			}
+			if previous, ok := original[key]; ok && string(previous) == string(value) {
+				fields[key] = jsonraw.RawMessage(`null`)
+			} else if activeHealthTimestamp(value) {
+				changedLock = true
+			}
+		}
+		if string(fields["rateLimitedUntil"]) == string(original["rateLimitedUntil"]) {
+			fields["rateLimitedUntil"] = jsonraw.RawMessage(`null`)
+		} else if activeHealthTimestamp(fields["rateLimitedUntil"]) {
+			changedLock = true
+		}
+		if !changedLock && string(fields["backoffLevel"]) == string(original["backoffLevel"]) {
+			fields["backoffLevel"] = jsonraw.RawMessage(`0`)
+		}
+		updated, err := json.Marshal(fields)
+		if err != nil {
+			return fmt.Errorf("encode connection %s: %w", id, err)
+		}
+		query := `UPDATE providerConnections SET data = ?, updatedAt = ? WHERE id = ? AND data = ?`
+		args := []any{string(updated), nowUTC(), id, data}
+		if provider != "" {
+			query += ` AND provider = ?`
+			args = append(args, provider)
+		}
+		result, err := r.db.ExecContext(ctx, query, args...)
+		if err != nil {
+			return fmt.Errorf("reset connection %s: %w", id, err)
+		}
+		n, err := result.RowsAffected()
+		if err != nil {
+			return fmt.Errorf("reset connection %s: %w", id, err)
+		}
+		if n != 0 {
+			return nil
+		}
+		query = `SELECT data FROM providerConnections WHERE id = ?`
+		args = []any{id}
+		if provider != "" {
+			query += ` AND provider = ?`
+			args = append(args, provider)
+		}
+		err = r.db.QueryRowContext(ctx, query, args...).Scan(&data)
+		if isNoRows(err) {
+			return nil
+		}
+		if err != nil {
+			return fmt.Errorf("read connection %s: %w", id, err)
+		}
+	}
+	return fmt.Errorf("reset connection %s: concurrent updates prevented reset", id)
+}
+
+func activeHealthTimestamp(value jsonraw.RawMessage) bool {
+	var stamp string
+	if json.Unmarshal(value, &stamp) != nil {
+		return false
+	}
+	until, err := time.Parse(time.RFC3339, stamp)
+	return err == nil && until.After(time.Now())
+}
+
+// listConnectionData drains and closes the rows before per-connection writes,
+// avoiding a nested pool checkout while the SELECT holds a connection.
+func (r *Repo) listConnectionData(ctx context.Context, query string, args ...any) ([]struct{ id, data string }, error) {
+	rows, err := r.db.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -407,68 +507,89 @@ func (r *Repo) listConnectionData(query string, args ...any) ([]struct{ id, data
 	return out, nil
 }
 
-func (r *Repo) clearAllModelLocks(ctx context.Context) error {
-	pairs, err := r.listConnectionData("SELECT id, data FROM providerConnections")
-	if err != nil {
-		return err
-	}
-	for _, p := range pairs {
-		if err := r.clearConnectionModelLocks(ctx, p.id, p.data); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
-func (r *Repo) clearProviderModelLocks(ctx context.Context, provider string) error {
-	pairs, err := r.listConnectionData("SELECT id, data FROM providerConnections WHERE provider = ?", provider)
-	if err != nil {
-		return err
-	}
-	for _, p := range pairs {
-		if err := r.clearConnectionModelLocks(ctx, p.id, p.data); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
 func (r *Repo) clearSpecificModelLock(ctx context.Context, provider, model string) error {
-	key := modelLockDataKey(model)
-	pairs, err := r.listConnectionData("SELECT id, data FROM providerConnections WHERE provider = ?", provider)
+	pairs, err := r.listConnectionData(ctx, "SELECT id, data FROM providerConnections WHERE provider = ?", provider)
 	if err != nil {
 		return err
 	}
 	for _, p := range pairs {
-		locked := checkConnectionModelLock(p.data, model)
-		if !locked {
-			continue
-		}
-		if _, err := r.db.ExecContext(ctx,
-			`UPDATE providerConnections SET data = json_set(data, ?, json('null'), '$.backoffLevel', 0), updatedAt = ? WHERE id = ?`,
-			key, nowUTC(), p.id,
-		); err != nil {
-			return fmt.Errorf("clear lock %s on %s: %w", key, p.id, err)
+		if err := r.clearSpecificConnectionModelLock(ctx, p.id, provider, model, p.data); err != nil {
+			return err
 		}
 	}
 	return nil
 }
 
-func (r *Repo) clearConnectionModelLocks(ctx context.Context, id, data string) error {
-	fields := listModelLockJSONKeys(data)
-	if len(fields) == 0 {
+// Compare the entire blob on update so a concurrent lock cannot be overwritten
+// or lose its shared backoff. Retry against the latest state on contention,
+// but bound retries so a background context cannot spin indefinitely.
+func (r *Repo) clearSpecificConnectionModelLock(ctx context.Context, id, provider, model, snapshot string) error {
+	if !checkConnectionModelLock(snapshot, model) {
 		return nil
 	}
-	q := "UPDATE providerConnections SET data = json_set(data"
-	args := make([]any, 0, len(fields)*2+2)
-	for _, f := range fields {
-		q += ", ?, json('null')"
-		args = append(args, "$.\""+f+"\"")
+	var original map[string]jsonraw.RawMessage
+	if err := json.Unmarshal([]byte(snapshot), &original); err != nil {
+		return fmt.Errorf("decode connection %s: %w", id, err)
 	}
-	q += ", '$.backoffLevel', 0), updatedAt = ? WHERE id = ?"
-	args = append(args, nowUTC(), id)
-	_, err := r.db.ExecContext(ctx, q, args...)
-	return err
+	key := modelLockPrefix + model
+	for range 8 {
+		var data string
+		err := r.db.QueryRowContext(ctx, `SELECT data FROM providerConnections WHERE id = ? AND provider = ?`, id, provider).Scan(&data)
+		if isNoRows(err) {
+			return nil
+		}
+		if err != nil {
+			return fmt.Errorf("read connection %s: %w", id, err)
+		}
+		if !checkConnectionModelLock(data, model) {
+			return nil
+		}
+		var fields map[string]jsonraw.RawMessage
+		if err := json.Unmarshal([]byte(data), &fields); err != nil {
+			return fmt.Errorf("decode connection %s: %w", id, err)
+		}
+		if string(fields[key]) != string(original[key]) {
+			return nil
+		}
+		fields[key] = jsonraw.RawMessage(`null`)
+		if !hasActiveSharedBackoffLock(fields) {
+			fields["backoffLevel"] = jsonraw.RawMessage(`0`)
+		}
+		updated, err := json.Marshal(fields)
+		if err != nil {
+			return fmt.Errorf("encode connection %s: %w", id, err)
+		}
+		result, err := r.db.ExecContext(ctx, `UPDATE providerConnections SET data = ?, updatedAt = ? WHERE id = ? AND provider = ? AND data = ?`, string(updated), nowUTC(), id, provider, data)
+		if err != nil {
+			return fmt.Errorf("clear model lock on %s: %w", id, err)
+		}
+		n, err := result.RowsAffected()
+		if err != nil {
+			return fmt.Errorf("clear model lock on %s: %w", id, err)
+		}
+		if n != 0 {
+			return nil
+		}
+	}
+	return fmt.Errorf("clear model lock on %s: concurrent updates prevented reset", id)
+}
+
+func hasActiveSharedBackoffLock(fields map[string]jsonraw.RawMessage) bool {
+	now := time.Now()
+	for key, value := range fields {
+		if !strings.HasPrefix(key, modelLockPrefix) && key != "rateLimitedUntil" {
+			continue
+		}
+		var stamp string
+		if json.Unmarshal(value, &stamp) != nil {
+			continue
+		}
+		until, err := time.Parse(time.RFC3339, stamp)
+		if err == nil && until.After(now) {
+			return true
+		}
+	}
+	return false
 }
 
 // checkConnectionModelLock parses connection data to check if modelLock_<model> is active.

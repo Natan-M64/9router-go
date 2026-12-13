@@ -32,6 +32,7 @@
   import {
     ACCOUNT_PAGE_SIZE_MAX,
     ACCOUNT_PAGE_SIZE_OPTIONS,
+    isConnectionEligibleForBulkEnable,
     ANTIGRAVITY_AMBIGUOUS_PLAN_TIP,
     AUTO_REFRESH_STORAGE_KEY,
     CLAUDE_REFRESH_INTERVAL_MS,
@@ -278,7 +279,7 @@
     return getPlanBadge(quotaData[connectionId]?.raw)
   }
 
-  let resetRequest = $state<{ kind: 'codex' | 'glm'; conn: ProviderConnection | null; n: number }>({
+  let resetRequest = $state<{ kind: 'codex' | 'glm' | 'zcode'; conn: ProviderConnection | null; n: number }>({
     kind: 'codex',
     conn: null,
     n: 0,
@@ -286,6 +287,7 @@
 
   let resetCreditConsuming = $state(false)
   let glmResetCardConsuming = $state(false)
+  let zcodeClaimConsuming = $state(false)
 
   function openResetCredits(conn: ProviderConnection) {
     resetRequest = { kind: 'codex', conn, n: resetRequest.n + 1 }
@@ -293,6 +295,10 @@
 
   function openGlmResetCards(conn: ProviderConnection) {
     resetRequest = { kind: 'glm', conn, n: resetRequest.n + 1 }
+  }
+
+  function openZcodeClaims(conn: ProviderConnection) {
+    resetRequest = { kind: 'zcode', conn, n: resetRequest.n + 1 }
   }
 
 
@@ -620,7 +626,7 @@
 
   function handleEnableAvailable(): void {
     const ids = connections
-      .filter((c) => !isActiveConn(c) && !isConnectionDepleted(c))
+      .filter((c) => !isActiveConn(c) && isConnectionEligibleForBulkEnable(c, quotaData))
       .map((c) => c.id)
     void bulkSetActive(ids, true)
   }
@@ -1267,6 +1273,24 @@
                   </button>
                 {/if}
 
+                {#if conn.provider === 'zcode'}
+                  {@const claimableObj = (quota?.raw as { claimable?: { planId: string; name: string }[] } | undefined)?.claimable}
+                  {@const claimableCount = claimableObj?.length ?? 0}
+                  <button
+                    type="button"
+                    disabled={isLoading || rowBusy || zcodeClaimConsuming}
+                    onclick={() => openZcodeClaims(conn)}
+                    aria-label="Claim a ZCode plan"
+                    title={claimableCount > 0
+                      ? `Claim a ZCode plan (${claimableCount} available)`
+                      : 'Check claimable ZCode plans'}
+                    class="flex h-11 sm:h-8 min-w-10 items-center justify-center gap-1 rounded-lg border px-2 text-[11px] font-medium tabular-nums transition-colors disabled:cursor-not-allowed disabled:opacity-60 {claimableCount > 0 ? 'border-primary/30 bg-primary/5 text-primary hover:bg-primary/10' : 'border-border-subtle bg-surface-2 text-text-muted'}"
+                  >
+                    <span class="material-symbols-outlined text-[15px]">redeem</span>
+                    <span>{claimableCount}</span>
+                  </button>
+                {/if}
+
                 {#if (conn.provider === 'minimax-code' || conn.provider === 'minimax-code-global') && conn.authType === 'oauth'}
                   {@const ci = minimaxCheckins[conn.id]}
                   {@const ciBusy = minimaxCheckinBusy[conn.id] === true}
@@ -1561,4 +1585,5 @@
   onQuotaRefresh={refreshProvider}
   bind:resetCreditConsuming
   bind:glmResetCardConsuming
+  bind:zcodeClaimConsuming
 />
