@@ -968,8 +968,8 @@ jobs:
   #
   # The matrix list is read from the Makefile's CROSS_TARGETS through
   # `print-cross-targets`, so a target added there cannot be forgotten here.
-  # The `portability-result` job keeps the single required check name stable
-  # for the branch ruleset while still failing when any target fails.
+  # The `portability-result` job preserves the aggregate check name and fails
+  # when any target fails; branch rules decide whether that check is required.
   portability-targets:
     name: Resolve portability targets
     runs-on: ubuntu-latest
