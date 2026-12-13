@@ -73,6 +73,7 @@ jobs:
             VERSION="$(cat VERSION 2>/dev/null || echo 'dev')"
           fi
           echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+          echo "go_version=$(bash scripts/go-version.sh)" >> "$GITHUB_OUTPUT"
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v3
@@ -96,6 +97,7 @@ jobs:
           tags: ${{ steps.prep.outputs.image }}:build-${{ matrix.arch_slug }}-${{ github.run_id }}
           build-args: |
             VERSION=${{ steps.prep.outputs.version }}
+            GO_VERSION=${{ steps.prep.outputs.go_version }}
           provenance: false
           sbom: false
           cache-from: type=gha,scope=ghcr-${{ matrix.arch_slug }}

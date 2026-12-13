@@ -1148,6 +1148,19 @@ var ProviderRegistry = map[string]ProviderMeta{
 		Website:      "https://deepseek.com",
 		Notice:       &Notice{APIKeyURL: "https://platform.deepseek.com/api_keys"},
 	},
+	"desearch": {
+		ID:           "desearch",
+		Name:         "Desearch",
+		Alias:        "desearch",
+		Category:     CategoryAPIKey,
+		AuthType:     "apikey",
+		Color:        "#1E4094",
+		Icon:         "search",
+		Priority:     999,
+		ServiceKinds: []string{"webSearch"},
+		Website:      "https://desearch.ai",
+		Notice:       &Notice{APIKeyURL: "https://console.desearch.ai/"},
+	},
 	"agy-acp": {
 		ID:           "agy-acp",
 		Name:         "Antigravity CLI (ACP)",
@@ -1486,9 +1499,13 @@ var ProviderRegistry = map[string]ProviderMeta{
 		Color:        "#7C3AED",
 		Icon:         "memory",
 		Priority:     90,
-		ServiceKinds: []string{"llm", "image", "tts", "webSearch"},
-		Website:      "https://www.minimaxi.com",
-		Notice:       &Notice{APIKeyURL: "https://platform.minimaxi.com/user-center/basic-information/interface-key"},
+		// MiniMax lists new models before the table knows them; the live
+		// catalogue resolves them, and any other id the account has is still
+		// accepted (upstream registry passthroughModels).
+		PassthroughModels: true,
+		ServiceKinds:      []string{"llm", "image", "tts", "webSearch"},
+		Website:           "https://www.minimaxi.com",
+		Notice:            &Notice{APIKeyURL: "https://platform.minimaxi.com/user-center/basic-information/interface-key"},
 	},
 	"mmf": {
 		ID:           "mmf",

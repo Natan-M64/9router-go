@@ -4,6 +4,8 @@ services:
     build:
       context: .
       dockerfile: Dockerfile
+      args:
+        GO_VERSION: ${GO_VERSION:?GO_VERSION is not set - run via make docker, or export GO_VERSION from scripts/go-version.sh}
     container_name: 9router-go
     ports:
       - "${PORT:-20130}:20130"
