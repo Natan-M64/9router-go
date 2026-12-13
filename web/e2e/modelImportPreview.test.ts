@@ -21,10 +21,10 @@ import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
 import type { Page } from '@playwright/test'
 
 import { parseCustomModelsResponse } from '../src/lib/customModels'
-import { startDashboard, type Dashboard } from './harness'
+import { e2ePort, startDashboard, type Dashboard } from './harness'
 
 const PORT = 20451
-const UPSTREAM_PORT = 20452
+const UPSTREAM_PORT = e2ePort(20452)
 
 const NODE_SUFFIX = 'e2eimportpreview'
 const NODE_ID = `openai-compatible-chat-${NODE_SUFFIX}`

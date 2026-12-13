@@ -11,9 +11,9 @@
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
 import type { Page } from '@playwright/test'
 import { parseCustomModelsResponse } from '../src/lib/customModels'
-import { startDashboard, type Dashboard } from './harness'
+import { e2ePort, startDashboard, type Dashboard } from './harness'
 const PORT = 20461
-const UPSTREAM_PORT = 20462
+const UPSTREAM_PORT = e2ePort(20462)
 const OK_ID = 'vendor/e2e-extra-ok:free'
 const BAD_ID = 'vendor/e2e-extra-bad:free'
 let app: Dashboard

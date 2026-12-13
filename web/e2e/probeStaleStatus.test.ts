@@ -20,10 +20,10 @@ import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
 import { mkdirSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import type { Page } from '@playwright/test'
-import { startDashboard, type Dashboard } from './harness'
+import { e2ePort, startDashboard, type Dashboard } from './harness'
 
 const PORT = 20497
-const UPSTREAM_PORT = 20498
+const UPSTREAM_PORT = e2ePort(20498)
 const REPO_ROOT = resolve(import.meta.dirname, '..', '..')
 const SHOTS = join(REPO_ROOT, 'docs', 'screenshots')
 const CAPTURE = process.env.CAPTURE_SCREENSHOTS === '1'
