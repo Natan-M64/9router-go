@@ -961,17 +961,39 @@ jobs:
   # 48959947236 the sweep took 267s after cross's 380s — 647s serial for two
   # independent questions. As parallel jobs the sweep costs its own setup
   # (checkout, Bun, module warm) and recompiles cold, but wall-clock drops to
-  # max(cross, portability) instead of their sum. A per-target matrix was
-  # rejected: SHA256SUMS.txt and the artifact asserts need all eight binaries
-  # in one place, which across six runners means an artifact round-trip to
-  # reassemble what one `make cross` already produced.
+  # max(cross, portability) instead of their sum. Unlike the release cross
+  # job, the whole-module sweep produces no artifacts to reassemble. Its
+  # targets can therefore run independently on separate runners.
   #
   # This is deliberately here and not in the contributor's workflow: every
   # distinct GOOS/GOARCH recompiles the 692-package dependency closure from
   # scratch (Go's build cache is keyed per target). AGENTS.md §4.I makes it
   # CI's job for exactly that reason.
+  portability-targets:
+    name: Resolve portability targets
+    runs-on: ubuntu-latest
+    outputs:
+      targets: ${{ steps.targets.outputs.targets }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Read CROSS_TARGETS from Makefile
+        id: targets
+        run: |
+          set -euo pipefail
+          targets="$(make -s print-cross-targets | jq -Rsc 'split("\n") | map(select(length > 0))')"
+          if [ "$(printf '%s' "$targets" | jq 'length')" -eq 0 ]; then
+            echo "::error::CROSS_TARGETS is empty"
+            exit 1
+          fi
+          echo "targets=$targets" >> "$GITHUB_OUTPUT"
+
   portability:
-    name: Portability sweep
+    name: Portability sweep (${{ matrix.target }})
+    needs: portability-targets
+    strategy:
+      fail-fast: false
+      matrix:
+        target: ${{ fromJSON(needs.portability-targets.outputs.targets) }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -1012,5 +1034,20 @@ jobs:
             sleep 5
           done
 
-      - name: Portability sweep (whole module, every target)
-        run: make cross-check
+      - name: Portability sweep (whole module, selected target)
+        env:
+          TARGET: ${{ matrix.target }}
+        run: make cross-check CROSS_TARGETS="$TARGET"
+
+  portability-result:
+    name: Portability sweep
+    if: always()
+    needs: [portability-targets, portability]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Require all portability targets to pass
+        env:
+          TARGETS_RESULT: ${{ needs.portability-targets.result }}
+          SWEEP_RESULT: ${{ needs.portability.result }}
+        run: |
+          test "$TARGETS_RESULT" = success && test "$SWEEP_RESULT" = success

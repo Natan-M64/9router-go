@@ -324,6 +324,10 @@ cross: web-build
 # dependency closure from scratch, because Go's build cache is keyed per target.
 # Run it locally only when a go.mod change makes the portability answer change
 # what you write.
+# CI reads the canonical list here instead of duplicating the targets in YAML.
+print-cross-targets:
+	@printf '%s\n' $(CROSS_TARGETS)
+
 cross-check: web-build
 	@for pair in $(CROSS_TARGETS); do \
 		os=$${pair%-*}; arch=$${pair#*-}; \
