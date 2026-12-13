@@ -24,10 +24,10 @@ import { mkdirSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import type { Page } from '@playwright/test'
 
-import { startDashboard, type Dashboard } from './harness'
+import { e2ePort, startDashboard, type Dashboard } from './harness'
 
 const PORT = 20501
-const UPSTREAM_PORT = 20502
+const UPSTREAM_PORT = e2ePort(20502)
 const SLOW = 60_000
 const SHOTS = join(resolve(import.meta.dirname, '..', '..'), 'docs', 'screenshots')
 const CAPTURE = process.env.CAPTURE_SCREENSHOTS === '1'
