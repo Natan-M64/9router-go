@@ -291,10 +291,7 @@ func TestRunTurnServesModelOutsideTheFreeRoster(t *testing.T) {
 // blocks the reads the CLI performs while resolving the signed-in connection,
 // and the turn falls back to the shared anonymous key whose free-tier bucket
 // exhausts first. `read` is the exception: it is denied universally, because
-// a path rule is matched against the name the caller supplies and a symlink
-// alias reached the credential file anyway (verified against opencode 2.5.1).
-// The universal read deny removes the tool from dispatch instead of filtering
-// resources, so no alias can restore it.
+// the universal rule removes the tool from dispatch.
 func TestConfigDeniesEverythingButTheClientTools(t *testing.T) {
 	raw, err := json.Marshal(gatewayConfig("http://127.0.0.1:1234/mcp"))
 	if err != nil {
@@ -384,14 +381,6 @@ func TestConfigDeniesEverythingButTheClientTools(t *testing.T) {
 	}
 }
 
-// The turn must also turn off the CLI features that read state outside it.
-// The session database is shared across clients and its search tools have no
-// permission check of their own, so they are disabled through the highest
-// priority document instead.
-// The content handed to the CLI through OPENCODE_CONFIG_CONTENT must be the
-// gateway's own keys only, not the whole merged configuration: the operator's
-// file already carries their settings, and a large value can exceed the
-// process environment's per-variable limit.
 // The gateway disables a few experimental flags; the operator's other
 // experimental settings must survive the merge unchanged.
 func TestMergeConfigKeepsOperatorExperimental(t *testing.T) {
@@ -439,6 +428,10 @@ func TestAgentDiagnosticMatchesLeadingBannerOnly(t *testing.T) {
 	}
 }
 
+// The content handed to the CLI through OPENCODE_CONFIG_CONTENT must be the
+// gateway's own keys only, not the whole merged configuration: the operator's
+// file already carries their settings, and a large value can exceed the
+// process environment's per-variable limit.
 func TestGatewayConfigJSONIsGatewayOwnedOnly(t *testing.T) {
 	raw, err := gatewayConfigJSON("")
 	if err != nil {
@@ -480,6 +473,7 @@ func TestBuildCommandDisablesProjectConfig(t *testing.T) {
 	}
 }
 
+// The turn disables CLI features that reach state outside it.
 func TestConfigDisablesSharedStateFeatures(t *testing.T) {
 	raw, err := json.Marshal(gatewayConfig(""))
 	if err != nil {

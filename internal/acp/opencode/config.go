@@ -68,14 +68,8 @@ const gatewayAgentName = "9router-gateway"
 // the dangerous tools by name keeps the confinement without trading away the
 // operator's identity.
 //
-// read is the one action denied universally. A path rule is matched against
-// the name the caller supplies, so a symlink or alias resolving to a
-// credential file is not covered — verified against opencode 2.5.1, where a
-// selective rule blocked the direct name and let the same file through a
-// symlink. A universal read deny is different in kind: the CLI drops the tool
-// from its dispatch tables, so no resource name can reach it. It does not
-// block the reads the CLI itself performs while resolving the signed-in
-// connection, so the operator's identity survives.
+// read is denied universally, removing it from the CLI's dispatch tables
+// while preserving the CLI's own identity resolution.
 func gatewayAgentPermissions() []map[string]any {
 	rules := []map[string]any{
 		{"action": "shell", "resource": "*", "effect": "deny"},
@@ -90,7 +84,7 @@ func gatewayAgentPermissions() []map[string]any {
 		{"action": "skill", "resource": "*", "effect": "deny"},
 		{"action": "external_directory", "resource": "*", "effect": "deny"},
 		// read is denied universally — see above. A later "allow" for read
-		// would restore dispatch and reopen the alias bypass.
+		// would restore dispatch, so no allow for read may appear here.
 		{"action": "read", "resource": "*", "effect": "deny"},
 		{"action": toolServerName + "_*", "resource": "*", "effect": "allow"},
 	}
@@ -101,12 +95,8 @@ func gatewayConfig(bridgeURL string) map[string]any {
 	cfg := map[string]any{
 		// The agent has no business updating the CLI itself.
 		"update": "disable",
-		// Turn off the CLI features that reach state outside the turn:
-		// session search reads the shared session database (other clients'
-		// prompts included) and has no permission check of its own; machines
-		// and home memory widen the reachable filesystem; project overlay
-		// loads a per-project config dir. Disabled here, in the highest
-		// priority document, so a project config cannot turn them back on.
+		// Turn off features reaching state outside the turn in the highest
+		// priority document, so project configuration cannot enable them.
 		"experimental": map[string]any{
 			"sqlite_fts":      false,
 			"machines":        false,

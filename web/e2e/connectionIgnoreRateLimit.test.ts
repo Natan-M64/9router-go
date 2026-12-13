@@ -39,10 +39,16 @@ let page: Page
  * the create/update POST resolves, which is not the same instant the list
  * endpoint reflects it, so the assertions wait for the row rather than reading
  * a snapshot that can be one millisecond stale.
+ *
+ * `matches` is essential, not a convenience: the seeded row is already in the
+ * list before the toggle is saved, so a wait that stops at "row found" returns
+ * the pre-update snapshot and the flag assertion reads `undefined` on a slower
+ * runner. Waiting on the predicate makes the poll prove the write landed.
  */
 async function waitForRow(
   provider: string,
   name: string,
+  matches: (row: { ignoreRateLimit?: unknown }) => boolean = () => true,
   timeoutMs = 10_000,
 ): Promise<{ ignoreRateLimit?: unknown }> {
   const deadline = Date.now() + timeoutMs
@@ -51,8 +57,10 @@ async function waitForRow(
     if (!res.ok()) throw new Error(`GET /api/connections = ${res.status()}`)
     const rows = (await res.json()) as { provider: string; name: string | null; ignoreRateLimit?: unknown }[]
     const row = rows.find((r) => r.provider === provider && r.name === name)
-    if (row) return row
-    if (Date.now() > deadline) throw new Error(`row ${provider}/${name} not returned by the server`)
+    if (row && matches(row)) return row
+    if (Date.now() > deadline) {
+      throw new Error(`row ${provider}/${name} did not satisfy the expected state: ${JSON.stringify(row ?? null)}`)
+    }
     await page.waitForTimeout(150)
   }
 }
@@ -113,7 +121,7 @@ describe('per-connection ignore-rate-limit toggle', () => {
     await page.getByRole('button', { name: 'Save' }).click()
     await page.getByRole('button', { name: 'Save' }).waitFor({ state: 'hidden' })
 
-    const row = await waitForRow(PROVIDER_ID_EMPTY, CONNECTION_NAME_ADDED)
+    const row = await waitForRow(PROVIDER_ID_EMPTY, CONNECTION_NAME_ADDED, (r) => r.ignoreRateLimit === true)
     expect(row.ignoreRateLimit).toBe(true)
   }, 120_000)
 
@@ -131,7 +139,8 @@ describe('per-connection ignore-rate-limit toggle', () => {
     await page.getByRole('button', { name: 'Save' }).waitFor({ state: 'hidden' })
 
     // The value reached the server, not just the client state.
-    expect((await waitForRow(PROVIDER_ID, CONNECTION_NAME)).ignoreRateLimit).toBe(true)
+    const enabled = await waitForRow(PROVIDER_ID, CONNECTION_NAME, (r) => r.ignoreRateLimit === true)
+    expect(enabled.ignoreRateLimit).toBe(true)
 
     // And it comes back from the server: a reload drops every piece of
     // client state before the modal is opened again.
@@ -146,6 +155,7 @@ describe('per-connection ignore-rate-limit toggle', () => {
     await page.getByRole('button', { name: 'Save' }).waitFor({ state: 'hidden' })
 
     // Turning it off removes the flag: an omitted field means "no flag".
-    expect((await waitForRow(PROVIDER_ID, CONNECTION_NAME)).ignoreRateLimit).toBeFalsy()
+    const cleared = await waitForRow(PROVIDER_ID, CONNECTION_NAME, (r) => r.ignoreRateLimit !== true)
+    expect(cleared.ignoreRateLimit).toBeFalsy()
   }, 120_000)
 })

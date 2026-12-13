@@ -1357,43 +1357,53 @@ export const BUILTIN_MODELS_BY_PROVIDER: Record<string, ProviderModel[]> = {
     },
     {
       "id": "gpt-image-2.6-flare",
-      "name": "GPT Image 2.6 Flare"
+      "name": "GPT Image 2.6 Flare",
+      "kind": "image"
     },
     {
       "id": "gpt-image-2.6-sunburst",
-      "name": "GPT Image 2.6 Sunburst"
+      "name": "GPT Image 2.6 Sunburst",
+      "kind": "image"
     },
     {
       "id": "gpt-image-2.5",
-      "name": "GPT Image 2.5"
+      "name": "GPT Image 2.5",
+      "kind": "image"
     },
     {
       "id": "gpt-image-2.5-flare",
-      "name": "GPT Image 2.5 Flare"
+      "name": "GPT Image 2.5 Flare",
+      "kind": "image"
     },
     {
       "id": "gpt-image-2.5-sunburst",
-      "name": "GPT Image 2.5 Sunburst"
+      "name": "GPT Image 2.5 Sunburst",
+      "kind": "image"
     },
     {
       "id": "gpt-image-2",
-      "name": "GPT Image 2"
+      "name": "GPT Image 2",
+      "kind": "image"
     },
     {
       "id": "gpt-image-1.5",
-      "name": "GPT Image 1.5"
+      "name": "GPT Image 1.5",
+      "kind": "image"
     },
     {
       "id": "gpt-5.6-sol-image",
-      "name": "GPT 5.6 Sol Image"
+      "name": "GPT 5.6 Sol Image",
+      "kind": "image"
     },
     {
       "id": "gpt-5.6-terra-image",
-      "name": "GPT 5.6 Terra Image"
+      "name": "GPT 5.6 Terra Image",
+      "kind": "image"
     },
     {
       "id": "gpt-5.6-luna-image",
-      "name": "GPT 5.6 Luna Image"
+      "name": "GPT 5.6 Luna Image",
+      "kind": "image"
     }
   ],
   "cohere": [
@@ -2782,18 +2792,6 @@ export const BUILTIN_MODELS_BY_PROVIDER: Record<string, ProviderModel[]> = {
       "name": "Gemini 4 Hydrogen"
     },
     {
-      "id": "gemini-4-hydrogen-high",
-      "name": "Gemini 4 Hydrogen (High)"
-    },
-    {
-      "id": "gemini-4-hydrogen-medium",
-      "name": "Gemini 4 Hydrogen (Medium)"
-    },
-    {
-      "id": "gemini-4-hydrogen-low",
-      "name": "Gemini 4 Hydrogen (Low)"
-    },
-    {
       "id": "gemini-3.8-flash",
       "name": "Gemini 3.8 Flash"
     },
@@ -4044,6 +4042,11 @@ export const BUILTIN_MODELS_BY_PROVIDER: Record<string, ProviderModel[]> = {
       "targetFormat": "claude"
     },
     {
+      "id": "MiniMax-M4",
+      "name": "MiniMax M4",
+      "targetFormat": "claude"
+    },
+    {
       "id": "MiniMax-M2.7",
       "name": "MiniMax M2.7"
     },
@@ -4098,8 +4101,17 @@ export const BUILTIN_MODELS_BY_PROVIDER: Record<string, ProviderModel[]> = {
   ],
   "minimax": [
     {
+      "id": "MiniMax-M3.1-Flash",
+      "name": "MiniMax M3.1 Flash"
+    },
+    {
       "id": "MiniMax-M3",
       "name": "MiniMax M3",
+      "targetFormat": "claude"
+    },
+    {
+      "id": "MiniMax-M4",
+      "name": "MiniMax M4",
       "targetFormat": "claude"
     },
     {
