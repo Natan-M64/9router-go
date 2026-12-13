@@ -915,11 +915,10 @@ jobs:
       - name: Build every release target
         run: make cross
 
-      # The whole-module portability sweep (AGENTS.md §4.F condition 1) used to
-      # run here, after `make cross`. It now runs in the parallel `portability`
-      # job: `make cross` is already the long pole, and serialising the sweep
-      # behind it added ~20 minutes to the same runner. See that job for the
-      # rationale and the `web/dist` requirement.
+      # The whole-module portability sweep (AGENTS.md §4.F condition 1) is the
+      # `portability` job below: it is independent of the release artifacts
+      # this job builds and asserts, and running it here serialised two
+      # unrelated questions on one runner.
 
       # `go build` exits 0 for every one of these, so a green build says only
       # that the compiler was willing. `file` is what says the artifact is the
@@ -986,6 +985,106 @@ jobs:
           # mismatch, which is the property the updater relies on.
           sha256sum -c SHA256SUMS.txt
 
+  # `make cross` links only ./cmd/9router-go/, so a package the release binary
+  # does not import — cmd/9router-tray, internal/tray, internal/dbtest,
+  # tools/sitegen, ... — is never compiled for a foreign target by it. The
+  # portability guarantee (AGENTS.md §4.F condition 1) is per package, not per
+  # binary, so this job compiles the whole module for every CROSS_TARGETS pair
+  # with cgo off.
+  #
+  # Split from `cross` for two reasons. `cross` asserts SHA256SUMS and the
+  # artifact architectures, which needs all eight binaries on one runner; this
+  # sweep produces no artifacts, so its targets are independent. And every
+  # distinct GOOS/GOARCH recompiles the 692-package dependency closure from
+  # scratch (Go's build cache is keyed per target), so the six targets are the
+  # six units of work: one job each, wall clock max(target) instead of sum.
+  #
+  # The matrix list is read from the Makefile's CROSS_TARGETS through
+  # `print-cross-targets`, so a target added there cannot be forgotten here.
+  # The `portability-result` job preserves the aggregate check name and fails
+  # when any target fails; branch rules decide whether that check is required.
+  portability-targets:
+    name: Resolve portability targets
+    runs-on: ubuntu-latest
+    outputs:
+      targets: ${{ steps.targets.outputs.targets }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Read CROSS_TARGETS from Makefile
+        id: targets
+        run: |
+          set -euo pipefail
+          targets="$(make -s print-cross-targets | jq -Rsc 'split("\n") | map(select(length > 0))')"
+          if [ "$(printf '%s' "$targets" | jq 'length')" -eq 0 ]; then
+            echo "::error::CROSS_TARGETS is empty"
+            exit 1
+          fi
+          echo "targets=$targets" >> "$GITHUB_OUTPUT"
+  portability:
+    name: Portability sweep (${{ matrix.target }})
+    needs: portability-targets
+    strategy:
+      fail-fast: false
+      matrix:
+        target: ${{ fromJSON(needs.portability-targets.outputs.targets) }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Cache Bun dependencies
+        uses: actions/cache@v4
+        with:
+          path: ~/.bun/install/cache
+          key: bun-${{ runner.os }}-${{ hashFiles('web/bun.lock') }}
+          restore-keys: |
+            bun-${{ runner.os }}-
+      # `make cross-check` depends on the Makefile's web-build target, which
+      # rebuilds the SPA when the fingerprint is absent (always, on a fresh
+      # checkout). Bun is setup for that, not for a build step run by hand.
+      - name: Set up Bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.2
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: "1.27.5"
+          cache: true
+      # Same transient-proxy guard as `cross`: the sweep compiles the whole
+      # module per target, and a module-proxy hiccup mid-sweep must not read
+      # as a portability failure.
+      - name: Warm the module cache (retried)
+        run: |
+          set -euo pipefail
+          for attempt in 1 2 3; do
+            if go mod download all; then
+              echo "module graph cached on attempt ${attempt}"
+              exit 0
+            fi
+            if [ "${attempt}" -eq 3 ]; then
+              echo "::error::go mod download failed 3 times; the proxy is unreachable."
+              echo "This is infrastructure, not a defect in the diff — re-run the job."
+              exit 1
+            fi
+            echo "attempt ${attempt} failed (transient proxy error); retrying in 5s"
+            sleep 5
+          done
+      - name: Portability sweep (whole module, selected target)
+        env:
+          TARGET: ${{ matrix.target }}
+        run: make cross-check CROSS_TARGETS="$TARGET"
+  portability-result:
+    name: Portability sweep
+    if: always()
+    needs: [portability-targets, portability]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Require all portability targets to pass
+        env:
+          TARGETS_RESULT: ${{ needs.portability-targets.result }}
+          SWEEP_RESULT: ${{ needs.portability.result }}
+        run: |
+          test "$TARGETS_RESULT" = success && test "$SWEEP_RESULT" = success
+
   lint-docker-actions:
     name: Lint Dockerfile & Workflows
     runs-on: ubuntu-latest
@@ -1001,33 +1100,3 @@ jobs:
       - name: Lint GitHub Actions workflows (actionlint)
         run: |
           docker run --rm -v "${{ github.workspace }}:/work" -w /work rhysd/actionlint:latest
-
-  portability:
-    name: Portability sweep
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - name: Set up Bun
-        uses: oven-sh/setup-bun@v2
-        with:
-          bun-version: 1.4.2
-      - name: Set up Go
-        uses: actions/setup-go@v5
-        with:
-          go-version: "1.27.5"
-          cache: true
-      - name: Warm the module cache (retried)
-        run: |
-          set -euo pipefail
-          for attempt in 1 2 3; do
-            if go mod download all; then
-              exit 0
-            fi
-            if [ "${attempt}" -eq 3 ]; then
-              echo "::error::go mod download failed three times"
-              exit 1
-            fi
-            sleep 5
-          done
-      - name: Portability sweep (whole module, every target)
-        run: make cross-check
