@@ -1,13 +1,14 @@
 # Status
 
-Updated 2026-12-12 · Fork `Natan-M64/9router-go` (upstream `luqman-v1/9router-go` / `decolua/9router`)
-Current milestone: **upstream sync 28 prepared locally**: integrating upstream `d7c7e245` over fork `25a10ad8` on `sync/upstream-28`. Local build, `make ci-local`, 183 E2E tests, race-enabled integration, and PG16 differential/round-trip tests passed; final independent review found and resolved the missing nightly race sweep. No PR or image for sync 28 yet. Sync 27 remains the production image (`sha-ff7e227`, amd64 + arm64); sync 28 still needs PR CI/review, merge and a separate GHCR publish.
+Updated 2026-12-13 · Fork `Natan-M64/9router-go` (upstream `luqman-v1/9router-go` / `decolua/9router`)
+Current milestone: **sync 28 in review**: PR #38 integrates upstream `d7c7e245` over fork `25a10ad8`. On `686cd4d8`, CI build, tests, integration, PG16 and portability passed; Kilo review and a review thread remained pending at this checkpoint. Sync 27 is the last recorded production image (`sha-ff7e227`); sync 28 still requires final checks, approved merge, publication and deployment validation.
 
 Open risk: OpenCode ACP confinement is not an OS filesystem boundary; CLI 2.5.1 tests cover only selected paths. Avoid routing production traffic to this provider pending stronger isolation. Upstream enabled private reporting; advisory GHSA-cp3r-7hg8-xjr6 is in triage as of 2026-12-12.
 
 ## Focus Stack (LIFO)
 
-- **Sync 28, in progress:** fork base `25a10ad8`, upstream `d7c7e245`; preview reports 34 conflicting files. Preserve fork security hardening, review and validate both engines and affected UI before any release. Return point: resolve integration on an isolated branch; then review and run CI.
+- **Sync 28, in progress:** PR #38 preserves fork changes over upstream `d7c7e245`; complete review and CI, then independently audit fork preservation. CI experiments #40 and #41 are drafts and must not block production readiness; measure runner time and isolation before integration.
+- **Upstream contribution inventory, pending:** verify candidates against current upstream and existing issues before proposing separate changes; keep security details in the private channel.
 - **Production rollout, pending:** pin image digest, verify backups and restoration in a disposable environment, validate configured providers and streaming in staging, and agree rollback compatibility before any live deployment.
 
 Fork sync automation is live on `main`; see [upstream-sync.md](upstream-sync.md) for guards, publication and optional auto-merge. The preview for sync 27 reported seven conflicts and required manual integration. Existing conflict markers in the fork's `CHANGELOG.md` predate this sync; the release-owned file is unchanged here.

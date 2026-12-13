@@ -40,7 +40,7 @@ func TestCapabilityOverlayExplicitToolsVerdict(t *testing.T) {
 		want     bool
 	}{
 		{name: "image-only row declares no tools (canonical table)", provider: "", model: "gpt-image-1", want: false},
-		{name: "image-only row declares no tools (openai lane)", provider: "openai", model: "gpt-image-1", want: false},
+		{name: "openai falls back to canonical image-only row", provider: "openai", model: "gpt-image-1", want: false},
 		{name: "sibling image row declares tools (codex table)", provider: "codex", model: "gpt-image-1.5", want: true},
 	}
 	for _, tc := range cases {
