@@ -55,6 +55,7 @@ func requestComposition(body []byte) map[string]any {
 	toolBytes := map[string]int{}
 	system := sha256.New()
 	chain := make([]byte, 0, compositionMessageCap*8)
+	var firstUser string
 	for i, m := range req.Messages {
 		var role string
 		_ = json.Unmarshal(m["role"], &role)
@@ -77,8 +78,16 @@ func requestComposition(body []byte) map[string]any {
 		default:
 			roleBytes["other"] += size
 		}
+		var mh []byte
 		if i < compositionMessageCap {
-			chain = append(chain, messageHash(m)...)
+			mh = messageHash(m)
+			chain = append(chain, mh...)
+		}
+		if firstUser == "" && role == "user" {
+			if mh == nil {
+				mh = messageHash(m)
+			}
+			firstUser = string(mh)
 		}
 	}
 
@@ -91,7 +100,8 @@ func requestComposition(body []byte) map[string]any {
 			"tools":  shortHash(hashBytes(req.Tools)),
 			// messages is the ordered chain the cache-break report diffs to
 			// name the first message that moved. Hashes only, never the text.
-			"messages": string(chain),
+			"messages":  string(chain),
+			"firstUser": firstUser,
 		},
 	}
 }

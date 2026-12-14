@@ -200,3 +200,73 @@ func TestCacheBreakReportPrefixUnchangedWhenHashesMatch(t *testing.T) {
 		t.Error("an unchanged chain must not name a moved message")
 	}
 }
+
+func TestPrefixMemoKeyIsolatesParallelConversationsWithoutSessionID(t *testing.T) {
+	tests := []struct {
+		name      string
+		sessionID string
+		connID    string
+		model     string
+		firstUser string
+		want      string
+	}{
+		{"explicit session id wins", "sess-1", "conn-a", "m", "deadbeef", "sess-1"},
+		{"no session id uses firstUser anchor", "", "conn-a", "m", "deadbeef", "conn-a|m|deadbeef"},
+		{"no session id and no user message falls back", "", "conn-a", "m", "", "conn-a|m"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := prefixMemoKey(tt.sessionID, tt.connID, tt.model, tt.firstUser); got != tt.want {
+				t.Errorf("prefixMemoKey() = %q, want %q", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestLogUsageParallelConversationsWithoutSessionIDDoNotCollide(t *testing.T) {
+	database, cleanup := setupChatTestDB(t)
+	defer cleanup()
+	h := NewChatHandler(db.NewRepo(database))
+	prev := processPrefixMemo
+	processPrefixMemo = newPrefixMemo(nil)
+	t.Cleanup(func() { processPrefixMemo = prev })
+
+	// Two parallel conversations on the same connection+model without a session ID.
+	convA1 := []byte(`{"tools":[{"type":"function"}],"messages":[{"role":"system","content":"sys-build"},{"role":"user","content":"task-alpha"}]}`)
+	convB1 := []byte(`{"tools":[{"type":"function"}],"messages":[{"role":"system","content":"sys-reviewer"},{"role":"user","content":"task-beta"}]}`)
+	convA2 := []byte(`{"tools":[{"type":"function"}],"messages":[{"role":"system","content":"sys-build-v2"},{"role":"user","content":"task-alpha"},{"role":"assistant","content":"ok"}]}`)
+	info := &UsageLogInfo{Provider: "p", Model: "m", ConnectionID: "conn-par"}
+
+	h.LogUsage(context.Background(), info, &translator.OpenAIUsage{PromptTokens: 30000, CompletionTokens: 5, CachedTokens: 5000}, 50, convA1, nil)
+	time.Sleep(2 * time.Millisecond)
+	h.LogUsage(context.Background(), info, &translator.OpenAIUsage{PromptTokens: 30000, CompletionTokens: 5, CachedTokens: 5000}, 50, convB1, nil)
+	time.Sleep(2 * time.Millisecond)
+	h.LogUsage(context.Background(), info, &translator.OpenAIUsage{PromptTokens: 30000, CompletionTokens: 5, CachedTokens: 5000}, 50, convA2, nil)
+
+	rows, err := database.Query(`SELECT data FROM requestDetails WHERE connectionId = 'conn-par' ORDER BY rowid`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	var causes []string
+	for rows.Next() {
+		var data string
+		if err := rows.Scan(&data); err != nil {
+			t.Fatal(err)
+		}
+		var got struct {
+			CacheBreak struct {
+				Cause string `json:"cause"`
+			} `json:"cacheBreak"`
+		}
+		if err := json.Unmarshal([]byte(data), &got); err != nil {
+			t.Fatal(err)
+		}
+		causes = append(causes, got.CacheBreak.Cause)
+	}
+	// convB1 must be first-seen (not a false system-changed from convA1),
+	// while convA2 still detects the real system-changed on convA.
+	if len(causes) != 3 || causes[0] != "first-seen" || causes[1] != "first-seen" || causes[2] != "system-changed" {
+		t.Errorf("stored causes = %v, want [first-seen first-seen system-changed]", causes)
+	}
+}

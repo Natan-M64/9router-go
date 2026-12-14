@@ -72,6 +72,21 @@ func (m *prefixMemo) swap(key string, fp prefixFingerprint) (prefixFingerprint, 
 // processPrefixMemo is the shared memory the chat handler uses.
 var processPrefixMemo = newPrefixMemo(nil)
 
+// prefixMemoKey scopes cache-break tracking to one conversation. When the
+// client sends a session ID, that ID is authoritative. When it does not,
+// anchoring the fallback key on the first user message hash separates parallel
+// sessions and subagents sharing (connection, model) while still detecting
+// system-changed and tools-changed within the same conversation.
+func prefixMemoKey(sessionID, connID, model, firstUser string) string {
+	if sessionID != "" {
+		return sessionID
+	}
+	if firstUser != "" {
+		return connID + "|" + model + "|" + firstUser
+	}
+	return connID + "|" + model
+}
+
 // cacheBreakReport explains a low cache hit on a large request, or returns nil
 // when there is nothing to report. It names what moved in the fixed prefix since
 // the previous request of the conversation. When nothing moved, the cut is in

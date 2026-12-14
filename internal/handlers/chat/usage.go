@@ -285,10 +285,7 @@ func (h *ChatHandler) logUsage(ctx context.Context, info *UsageLogInfo, usage *t
 	if comp := requestComposition(requestBody); comp != nil {
 		row.Composition = comp
 		if pfp, ok := comp["prefix"].(map[string]string); ok {
-			conversation := handlerutil.GetSessionID(ctx)
-			if conversation == "" {
-				conversation = info.ConnectionID + "|" + info.Model
-			}
+			conversation := prefixMemoKey(handlerutil.GetSessionID(ctx), info.ConnectionID, info.Model, pfp["firstUser"])
 			cur := prefixFingerprint{system: pfp["system"], tools: pfp["tools"], messages: pfp["messages"]}
 			prev, hasPrev := processPrefixMemo.swap(conversation, cur)
 			if rep := cacheBreakReport(usage.PromptTokens, cachedTokens, cur, prev, hasPrev); rep != nil {
