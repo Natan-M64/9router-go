@@ -93,8 +93,8 @@ func (m *prefixMemo) swapKey(key string, fp prefixFingerprint, kind prefixMemoKe
 			if len(candidateKey) < len(prefix) || candidateKey[:len(prefix)] != prefix || now.Sub(candidate.fingerprint.at) > cacheBreakMemoTTL || candidate.kind != prefixMemoAnchored || candidate.fingerprint.system != fp.system || candidate.fingerprint.tools != fp.tools {
 				continue
 			}
-			overlap := longestSharedMessageSequence(candidate.fingerprint.messages, fp.messages, cacheBreakMemoMinSharedSuffix)
-			if overlap < cacheBreakMemoMinSharedSuffix {
+			overlap := longestSharedMessageSequence(candidate.fingerprint.messages, fp.messages, cacheBreakMemoMinSharedSequence)
+			if overlap < cacheBreakMemoMinSharedSequence {
 				continue
 			}
 			if overlap > bestOverlap {
@@ -182,12 +182,12 @@ func cacheBreakReport(prompt, cached int, cur prefixFingerprint, prev prefixFing
 	return report
 }
 
-// messageHashLen is the length of each entry in prefixFingerprint.messages, as
-// written by messageHash in detail_composition.go. Three shared hashes are the
-// minimum evidence used to recover a rewritten anchor.
 const (
-	messageHashLen                = 8
-	cacheBreakMemoMinSharedSuffix = 3
+	// messageHashLen is the length of each hash written by messageHash.
+	messageHashLen = 8
+	// cacheBreakMemoMinSharedSequence is the minimum contiguous overlap used
+	// to recover a rewritten anchor, even when later turns were appended.
+	cacheBreakMemoMinSharedSequence = 3
 )
 
 // longestSharedMessageSequence returns the longest contiguous overlap anywhere
