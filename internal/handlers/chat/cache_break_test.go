@@ -266,6 +266,9 @@ func TestLogUsageParallelConversationsWithoutSessionIDDoNotCollide(t *testing.T)
 	}
 	// convB1 must be first-seen (not a false system-changed from convA1),
 	// while convA2 still detects the real system-changed on convA.
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
 	if len(causes) != 3 || causes[0] != "first-seen" || causes[1] != "first-seen" || causes[2] != "system-changed" {
 		t.Errorf("stored causes = %v, want [first-seen first-seen system-changed]", causes)
 	}
