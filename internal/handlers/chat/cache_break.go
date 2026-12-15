@@ -1,8 +1,13 @@
 package chat
 
 import (
+	"context"
+	"crypto/sha256"
+	"fmt"
 	"sync"
 	"time"
+
+	"9router/proxy/internal/middleware"
 )
 
 const (
@@ -24,11 +29,17 @@ type prefixFingerprint struct {
 	// messages is the ordered chain of per-message hashes (compositionMessageCap
 	// at most). It is what lets the report name the first message that moved
 	// instead of only saying "history-rewritten".
-	messages string
-	at       time.Time
+	messages     string
+	conversation string
+	at           time.Time
 }
 
-// prefixMemoEntry stores one conversation fingerprint and its key namespace.
+// prefixMemoKeyID keeps key namespaces distinct.
+type prefixMemoKeyID struct {
+	kind  prefixMemoKeyKind
+	value string
+}
+
 type prefixMemoEntry struct {
 	fingerprint prefixFingerprint
 	kind        prefixMemoKeyKind
@@ -48,7 +59,7 @@ const (
 // anchor changes, recovery requires a strong unique message overlap.
 type prefixMemo struct {
 	mu      sync.Mutex
-	entries map[string]prefixMemoEntry
+	entries map[prefixMemoKeyID]prefixMemoEntry
 	now     func() time.Time
 }
 
@@ -56,7 +67,7 @@ func newPrefixMemo(now func() time.Time) *prefixMemo {
 	if now == nil {
 		now = time.Now
 	}
-	return &prefixMemo{entries: make(map[string]prefixMemoEntry), now: now}
+	return &prefixMemo{entries: make(map[prefixMemoKeyID]prefixMemoEntry), now: now}
 }
 
 // swap stores the fingerprint for key and returns the previous one, if any and
@@ -79,28 +90,29 @@ func (m *prefixMemo) swapKey(key string, fp prefixFingerprint, kind prefixMemoKe
 	defer m.mu.Unlock()
 	now := m.now()
 	fp.at = now
-	entry, ok := m.entries[key]
+	mapKey := prefixMemoKeyID{kind, key}
+	entry, ok := m.entries[mapKey]
 	prev := entry.fingerprint
 	if ok && now.Sub(prev.at) > cacheBreakMemoTTL {
 		ok = false
 	}
 	if !ok && prefix != "" {
-		matchedKey := ""
+		var matchedKey prefixMemoKeyID
 		bestOverlap := 0
-		bestKeys := make(map[string]struct{})
-		matchedKeys := make(map[string]prefixFingerprint)
+		bestKeys := make(map[prefixMemoKeyID]struct{})
+		matchedKeys := make(map[prefixMemoKeyID]prefixFingerprint)
 		for candidateKey, candidate := range m.entries {
-			if len(candidateKey) < len(prefix) || candidateKey[:len(prefix)] != prefix || now.Sub(candidate.fingerprint.at) > cacheBreakMemoTTL || candidate.kind != prefixMemoAnchored || candidate.fingerprint.system != fp.system || candidate.fingerprint.tools != fp.tools {
+			if len(candidateKey.value) < len(prefix) || candidateKey.value[:len(prefix)] != prefix || now.Sub(candidate.fingerprint.at) > cacheBreakMemoTTL || candidate.kind != prefixMemoAnchored || candidate.fingerprint.system != fp.system || candidate.fingerprint.tools != fp.tools {
 				continue
 			}
-			overlap := longestSharedMessageSequence(candidate.fingerprint.messages, fp.messages, cacheBreakMemoMinSharedSequence)
+			overlap := sharedMessageSuffix(candidate.fingerprint.conversation, fp.conversation)
 			if overlap < cacheBreakMemoMinSharedSequence {
 				continue
 			}
 			if overlap > bestOverlap {
 				bestOverlap = overlap
-				bestKeys = map[string]struct{}{candidateKey: {}}
-				matchedKeys = map[string]prefixFingerprint{candidateKey: candidate.fingerprint}
+				bestKeys = map[prefixMemoKeyID]struct{}{candidateKey: {}}
+				matchedKeys = map[prefixMemoKeyID]prefixFingerprint{candidateKey: candidate.fingerprint}
 			} else if overlap == bestOverlap {
 				bestKeys[candidateKey] = struct{}{}
 				matchedKeys[candidateKey] = candidate.fingerprint
@@ -111,22 +123,22 @@ func (m *prefixMemo) swapKey(key string, fp prefixFingerprint, kind prefixMemoKe
 				matchedKey, prev = candidateKey, candidate
 			}
 		}
-		ok = len(bestKeys) == 1 && matchedKey != ""
+		ok = len(bestKeys) == 1
 		if ok {
 			delete(m.entries, matchedKey)
 		}
 	}
-	if !ok && len(m.entries) >= cacheBreakMemoMax {
+	if _, exists := m.entries[mapKey]; !exists && len(m.entries) >= cacheBreakMemoMax {
+		var oldest prefixMemoKeyID
+		var oldestAt time.Time
 		for k, v := range m.entries {
-			if now.Sub(v.fingerprint.at) > cacheBreakMemoTTL {
-				delete(m.entries, k)
+			if oldestAt.IsZero() || v.fingerprint.at.Before(oldestAt) {
+				oldest, oldestAt = k, v.fingerprint.at
 			}
 		}
-		if len(m.entries) >= cacheBreakMemoMax {
-			m.entries = make(map[string]prefixMemoEntry)
-		}
+		delete(m.entries, oldest)
 	}
-	m.entries[key] = prefixMemoEntry{fingerprint: fp, kind: kind}
+	m.entries[mapKey] = prefixMemoEntry{fingerprint: fp, kind: kind}
 	return prev, ok
 }
 
@@ -146,6 +158,20 @@ func prefixMemoKey(sessionID, connID, model, firstUser string) string {
 		return connID + "|" + model + "|" + firstUser
 	}
 	return connID + "|" + model
+}
+
+// prefixMemoScope uses the authenticated key ID, never the masked display key.
+// If an authenticated key lacks an ID, hash its secret rather than retaining it.
+func prefixMemoScope(ctx context.Context, connID, model string) string {
+	caller := "anonymous"
+	if key := middleware.AuthenticatedApiKeyFromContext(ctx); key != nil {
+		if key.ID != "" {
+			caller = "id:" + key.ID
+		} else {
+			caller = fmt.Sprintf("hash:%x", sha256.Sum256([]byte(key.Key)))
+		}
+	}
+	return fmt.Sprintf("%d:%s%d:%s%d:%s|", len(caller), caller, len(connID), connID, len(model), model)
 }
 
 // cacheBreakReport explains a low cache hit on a large request, or returns nil
@@ -190,22 +216,25 @@ const (
 	cacheBreakMemoMinSharedSequence = 3
 )
 
-// longestSharedMessageSequence returns the longest contiguous overlap anywhere
-// in bounded message chains, supporting prune-plus-append request shapes.
-func longestSharedMessageSequence(previous, current string, minHashes int) int {
-	if minHashes <= 0 {
-		return 0
-	}
+// sharedMessageSuffix returns the longest sequence ending at the previous
+// history's tail that appears contiguously anywhere in current history. The
+// prior tail must be retained; a coincidental middle overlap is not identity.
+func sharedMessageSuffix(previous, current string) int {
+	previousHashes := len(previous) / messageHashLen
+	currentHashes := len(current) / messageHashLen
 	longest := 0
-	for previousStart := 0; previousStart+messageHashLen <= len(previous); previousStart += messageHashLen {
-		for currentStart := 0; currentStart+messageHashLen <= len(current); currentStart += messageHashLen {
-			length := 0
-			for previousStart+length+messageHashLen <= len(previous) && currentStart+length+messageHashLen <= len(current) && previous[previousStart+length:previousStart+length+messageHashLen] == current[currentStart+length:currentStart+length+messageHashLen] {
-				length += messageHashLen
+	for currentEnd := 1; currentEnd <= currentHashes; currentEnd++ {
+		length := 0
+		for previousEnd := previousHashes; previousEnd > 0 && currentEnd-length > 0; previousEnd-- {
+			previousStart := (previousEnd - 1) * messageHashLen
+			currentStart := (currentEnd - length - 1) * messageHashLen
+			if previous[previousStart:previousStart+messageHashLen] != current[currentStart:currentStart+messageHashLen] {
+				break
 			}
-			if hashes := length / messageHashLen; hashes > longest {
-				longest = hashes
-			}
+			length++
+		}
+		if length > longest {
+			longest = length
 		}
 	}
 	return longest

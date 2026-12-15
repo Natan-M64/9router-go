@@ -8,8 +8,18 @@ import (
 
 	"9router/proxy/internal/db"
 	"9router/proxy/internal/handlerutil"
+	"9router/proxy/internal/middleware"
+	"9router/proxy/internal/models"
 	"9router/proxy/internal/translator"
+	"strings"
 )
+
+func swapTestConversation(m *prefixMemo, prefix, key string, fp prefixFingerprint) (prefixFingerprint, bool) {
+	if fp.conversation == "" {
+		fp.conversation = fp.messages
+	}
+	return m.swapForConversation(prefix, key, fp)
+}
 
 func fp(system, tools string) prefixFingerprint {
 	return prefixFingerprint{system: system, tools: tools}
@@ -18,18 +28,18 @@ func fp(system, tools string) prefixFingerprint {
 func TestPrefixMemoTreatsChangedAnchorAsNewConversation(t *testing.T) {
 	m := newPrefixMemo(nil)
 	m.swap("conn|model|explicit-session", prefixFingerprint{system: "s", tools: "t", messages: "aaaaaaaa" + "bbbbbbbb" + "cccccccc" + "dddddddd"})
-	m.swapForConversation("conn|model|", "conn|model|anchor", prefixFingerprint{system: "s", tools: "t", messages: "aaaaaaaa" + "bbbbbbbb" + "cccccccc" + "dddddddd"})
-	_, ok := m.swapForConversation("conn|model|", "conn|model|rewritten-anchor", prefixFingerprint{system: "s", tools: "t", messages: "eeeeeeee" + "bbbbbbbb" + "cccccccc" + "dddddddd"})
+	swapTestConversation(m, "conn|model|", "conn|model|anchor", prefixFingerprint{system: "s", tools: "t", messages: "aaaaaaaa" + "bbbbbbbb" + "cccccccc" + "dddddddd"})
+	_, ok := swapTestConversation(m, "conn|model|", "conn|model|rewritten-anchor", prefixFingerprint{system: "s", tools: "t", messages: "eeeeeeee" + "bbbbbbbb" + "cccccccc" + "dddddddd"})
 	if !ok {
 		t.Fatal("unique anchored entry should be recovered")
 	}
 	if _, ok := m.swap("conn|model|explicit-session", prefixFingerprint{system: "s2", tools: "t2"}); !ok {
 		t.Fatal("fallback recovery must not remove or consume an explicit session entry")
 	}
-	if _, ok := m.swapForConversation("conn|model|", "conn|model|original-anchor", prefixFingerprint{system: "s", tools: "t", messages: "xxxxxxxx" + "yyyyyyyy" + "zzzzzzzz" + "wwwwwwww"}); ok {
+	if _, ok := swapTestConversation(m, "conn|model|", "conn|model|original-anchor", prefixFingerprint{system: "s", tools: "t", messages: "xxxxxxxx" + "yyyyyyyy" + "zzzzzzzz" + "wwwwwwww"}); ok {
 		t.Fatal("changed first-user anchor without shared sequence must not recover a prior conversation")
 	}
-	if _, ok := m.swapForConversation("conn|model|", "conn|model|rewritten-anchor", prefixFingerprint{system: "s", tools: "t"}); !ok {
+	if _, ok := swapTestConversation(m, "conn|model|", "conn|model|rewritten-anchor", prefixFingerprint{system: "s", tools: "t"}); !ok {
 		t.Fatal("failed recovery must retain the prior anchored entry")
 	}
 }
@@ -39,7 +49,7 @@ func TestPrefixMemoDoesNotRecoverExplicitSession(t *testing.T) {
 	previous := prefixFingerprint{system: "s", tools: "t", messages: "aaaaaaaabbbbbbbbccccccccdddddddd"}
 	m.swap("conn|model|session", previous)
 	current := prefixFingerprint{system: "s", tools: "t", messages: "eeeeeeeebbbbbbbbccccccccddddddddffffffff"}
-	if _, ok := m.swapForConversation("conn|model|", "conn|model|anchor", current); ok {
+	if _, ok := swapTestConversation(m, "conn|model|", "conn|model|anchor", current); ok {
 		t.Fatal("explicit session must not be recovered as an anchored conversation")
 	}
 	if got, ok := m.swap("conn|model|session", fp("new", "t")); !ok || got.messages != previous.messages {
@@ -49,23 +59,37 @@ func TestPrefixMemoDoesNotRecoverExplicitSession(t *testing.T) {
 
 func TestPrefixMemoFindsFrontRewriteWhenSuffixUniquelyIdentifiesConversation(t *testing.T) {
 	m := newPrefixMemo(nil)
-	m.swapForConversation("conn|model|", "conn|model|original-anchor", prefixFingerprint{system: "s", tools: "t", messages: "aaaaaaaa" + "bbbbbbbb" + "cccccccc" + "eeeeeeee"})
-	cur := prefixFingerprint{system: "s", tools: "t", messages: "dddddddd" + "bbbbbbbb" + "cccccccc" + "eeeeeeee" + "ffffffff"}
-	prev, ok := m.swapForConversation("conn|model|", "conn|model|new-anchor", cur)
+	swapTestConversation(m, "conn|model|", "conn|model|original-anchor", prefixFingerprint{system: "s", tools: "t", messages: "aaaaaaaa" + "bbbbbbbb" + "cccccccc" + "dddddddd" + "eeeeeeee", conversation: "aaaaaaaa" + "bbbbbbbb" + "cccccccc" + "dddddddd" + "eeeeeeee"})
+	cur := prefixFingerprint{system: "s", tools: "t", messages: "fffffff1" + "bbbbbbbb" + "cccccccc" + "dddddddd" + "eeeeeeee" + "ffffffff", conversation: "fffffff1" + "bbbbbbbb" + "cccccccc" + "dddddddd" + "eeeeeeee" + "ffffffff"}
+	prev, ok := swapTestConversation(m, "conn|model|", "conn|model|new-anchor", cur)
 	if !ok {
-		t.Fatal("unique shared message suffix should identify prior fingerprint")
+		t.Fatal("unique retained message suffix should identify prior fingerprint")
 	}
 	if report := cacheBreakReport(60000, 20000, cur, prev, ok); report["cause"] != "history-rewritten" || report["firstMovedIndex"] != 0 {
 		t.Errorf("report = %v, want history-rewritten at index 0", report)
 	}
 }
 
+func TestPrefixMemoDoesNotRecoverMiddleOnlyOverlap(t *testing.T) {
+	m := newPrefixMemo(nil)
+	swapTestConversation(m, "conn|model|", "conn|model|old", prefixFingerprint{system: "s", tools: "t", conversation: "aaaaaaaa" + "bbbbbbbb" + "cccccccc" + "dddddddd" + "eeeeeeee"})
+	current := prefixFingerprint{system: "s", tools: "t", conversation: "ffffffff" + "bbbbbbbb" + "cccccccc" + "dddddddd" + "gggggggg"}
+	if _, ok := swapTestConversation(m, "conn|model|", "conn|model|new", current); ok {
+		t.Fatal("middle-only overlap must not recover a prior conversation")
+	}
+	if _, ok := swapTestConversation(m, "conn|model|", "conn|model|old", fp("s", "t")); !ok {
+		t.Fatal("failed overlap must retain the prior conversation")
+	}
+}
+
 func TestPrefixMemoRecoversFrontRewriteWithAppendedTurns(t *testing.T) {
 	m := newPrefixMemo(nil)
 	previous := "aaaaaaaa" + "bbbbbbbb" + "cccccccc" + "dddddddd" + "gggggggg"
-	m.swapForConversation("conn|model|", "conn|model|old-anchor", prefixFingerprint{system: "s", tools: "t", messages: previous})
-	current := "eeeeeeee" + "bbbbbbbb" + "cccccccc" + "dddddddd" + "ffffffff"
-	prev, ok := m.swapForConversation("conn|model|", "conn|model|new-anchor", prefixFingerprint{system: "s", tools: "t", messages: current})
+	previousConversation := previous
+	swapTestConversation(m, "conn|model|", "conn|model|old-anchor", prefixFingerprint{system: "s", tools: "t", messages: previous, conversation: previousConversation})
+	current := "eeeeeeee" + "bbbbbbbb" + "cccccccc" + "dddddddd" + "gggggggg" + "ffffffff"
+	currentConversation := current
+	prev, ok := swapTestConversation(m, "conn|model|", "conn|model|new-anchor", prefixFingerprint{system: "s", tools: "t", messages: current, conversation: currentConversation})
 	if !ok {
 		t.Fatal("rewrite plus appended turn should recover previous fingerprint")
 	}
@@ -76,14 +100,14 @@ func TestPrefixMemoRecoversFrontRewriteWithAppendedTurns(t *testing.T) {
 
 func TestPrefixMemoLeavesAmbiguousConversationsSeparate(t *testing.T) {
 	m := newPrefixMemo(nil)
-	m.entries["conn|model|anchor-a"] = prefixMemoEntry{kind: prefixMemoAnchored, fingerprint: prefixFingerprint{system: "s", tools: "t", messages: "aaaaaaaa" + "bbbbbbbb" + "cccccccc" + "dddddddd" + "eeeeeeee", at: time.Now()}}
-	m.entries["conn|model|anchor-b"] = prefixMemoEntry{kind: prefixMemoAnchored, fingerprint: prefixFingerprint{system: "s", tools: "t", messages: "ffffffff" + "bbbbbbbb" + "cccccccc" + "dddddddd" + "eeeeeeee", at: time.Now()}}
+	m.entries[prefixMemoKeyID{prefixMemoAnchored, "conn|model|anchor-a"}] = prefixMemoEntry{kind: prefixMemoAnchored, fingerprint: prefixFingerprint{system: "s", tools: "t", messages: "aaaaaaaa" + "bbbbbbbb" + "cccccccc" + "dddddddd" + "eeeeeeee", conversation: "aaaaaaaabbbbbbbbccccccccddddddddeeeeeeee", at: time.Now()}}
+	m.entries[prefixMemoKeyID{prefixMemoAnchored, "conn|model|anchor-b"}] = prefixMemoEntry{kind: prefixMemoAnchored, fingerprint: prefixFingerprint{system: "s", tools: "t", messages: "ffffffff" + "bbbbbbbb" + "cccccccc" + "dddddddd" + "eeeeeeee", conversation: "ffffffffbbbbbbbbccccccccddddddddeeeeeeee", at: time.Now()}}
 	cur := prefixFingerprint{system: "s", tools: "t", messages: "gggggggg" + "bbbbbbbb" + "cccccccc" + "dddddddd" + "eeeeeeee"}
-	if _, ok := m.swapForConversation("conn|model|", "conn|model|new-anchor", cur); ok {
+	if _, ok := swapTestConversation(m, "conn|model|", "conn|model|new-anchor", cur); ok {
 		t.Fatal("two equally matching conversations must not be associated")
 	}
 	for _, key := range []string{"conn|model|anchor-a", "conn|model|anchor-b"} {
-		if _, ok := m.entries[key]; !ok {
+		if _, ok := m.entries[prefixMemoKeyID{prefixMemoAnchored, key}]; !ok {
 			t.Errorf("ambiguous recovery removed %s", key)
 		}
 	}
@@ -348,5 +372,62 @@ func TestLogUsageParallelConversationsWithoutSessionIDDoNotCollide(t *testing.T)
 	// while convA2 still detects the real system-changed on convA.
 	if len(causes) != 3 || causes[0] != "first-seen" || causes[1] != "first-seen" || causes[2] != "system-changed" {
 		t.Errorf("stored causes = %v, want [first-seen first-seen system-changed]", causes)
+	}
+}
+
+func TestPrefixMemoNamespaceCollision(t *testing.T) {
+	m := newPrefixMemo(nil)
+	m.swap("scope|anchor", fp("session", "t"))
+	if _, ok := swapTestConversation(m, "scope|", "scope|anchor", fp("fallback", "t")); ok {
+		t.Fatal("fallback collided with session")
+	}
+}
+
+func TestPrefixMemoEvictsOnlyOldest(t *testing.T) {
+	now := time.Unix(1000, 0)
+	m := newPrefixMemo(func() time.Time { return now })
+	for i := 0; i < cacheBreakMemoMax; i++ {
+		m.swap(time.Duration(i).String(), fp("s", "t"))
+		now = now.Add(time.Millisecond)
+	}
+	m.swap("new", fp("s", "t"))
+	if _, ok := m.swap(time.Duration(1).String(), fp("s", "t")); !ok {
+		t.Fatal("capacity eviction discarded a recent entry")
+	}
+}
+
+func TestPrefixMemoCallerScope(t *testing.T) {
+	ctxA := context.WithValue(context.Background(), middleware.ApiKeyContextKey, &models.APIKey{ID: "a", Key: "secret-a"})
+	ctxB := context.WithValue(context.Background(), middleware.ApiKeyContextKey, &models.APIKey{ID: "b", Key: "secret-b"})
+	a, b := prefixMemoScope(ctxA, "conn", "model"), prefixMemoScope(ctxB, "conn", "model")
+	if a == b || strings.Contains(a, "secret-a") {
+		t.Fatal("caller scopes must differ and never contain secrets")
+	}
+	m := newPrefixMemo(nil)
+	f := prefixFingerprint{system: "s", tools: "t", conversation: "aaaaaaaabbbbbbbbcccccccc"}
+	m.swapForConversation(a, a+"old", f)
+	if _, ok := m.swapForConversation(b, b+"new", f); ok {
+		t.Fatal("recovery crossed caller scope")
+	}
+	if _, ok := m.swap(a+"session", f); ok {
+		t.Fatal("first session unexpectedly found")
+	}
+	if _, ok := m.swap(b+"session", f); ok {
+		t.Fatal("session crossed caller scope")
+	}
+}
+
+func TestPrefixMemoSystemMessagesDoNotRecoverConversation(t *testing.T) {
+	body := func(user string) []byte {
+		return []byte(`{"messages":[{"role":"system","content":"s1"},{"role":"developer","content":"s2"},{"role":"system","content":"s3"},{"role":"user","content":"` + user + `"}]}`)
+	}
+	fingerprint := func(body []byte) prefixFingerprint {
+		p := requestComposition(body)["prefix"].(map[string]string)
+		return prefixFingerprint{system: p["system"], tools: p["tools"], messages: p["messages"], conversation: p["conversation"]}
+	}
+	m := newPrefixMemo(nil)
+	m.swapForConversation("scope|", "scope|a", fingerprint(body("a")))
+	if _, ok := m.swapForConversation("scope|", "scope|b", fingerprint(body("b"))); ok {
+		t.Fatal("shared system messages identified unrelated conversations")
 	}
 }
