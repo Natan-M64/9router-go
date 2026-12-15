@@ -243,6 +243,13 @@ func EstimateCost(provider, model string, tokens TokenCounts) float64 {
 	if !ok {
 		return 0
 	}
+	// Venice reports reasoning as a subset of completion tokens. Split the
+	// counts for pricing only, preserving any operator-defined reasoning rate.
+	if strings.EqualFold(provider, "venice") {
+		tokens.CompletionTokens = max(tokens.CompletionTokens, 0)
+		tokens.ReasoningTokens = max(0, min(tokens.ReasoningTokens, tokens.CompletionTokens))
+		tokens.CompletionTokens -= tokens.ReasoningTokens
+	}
 	return CalculateCost(tokens, p)
 }
 

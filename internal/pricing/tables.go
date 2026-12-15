@@ -443,6 +443,12 @@ var (
 			"pixtral-12b-2409":          {InputPer1M: 0.15, OutputPer1M: 0.15},
 			"pixtral-large-latest":      {InputPer1M: 2.0, OutputPer1M: 6.0},
 		},
+		// Venice rates per million tokens: https://docs.venice.ai/pricing
+		"venice": {
+			"deepseek-v4-1-flash-1017-uncensored": {InputPer1M: 0.33, OutputPer1M: 1.32, CachedPer1M: 0.00825},
+			"deepseek-v4-1-flash-uncensored":      {InputPer1M: 0.33, OutputPer1M: 1.32, CachedPer1M: 0.00825},
+			"venice-uncensored-1-2":               {InputPer1M: 0.2, OutputPer1M: 0.9},
+		},
 	}
 )
 
