@@ -285,12 +285,18 @@ func (h *ChatHandler) logUsage(ctx context.Context, info *UsageLogInfo, usage *t
 	if comp := requestComposition(requestBody); comp != nil {
 		row.Composition = comp
 		if pfp, ok := comp["prefix"].(map[string]string); ok {
-			conversation := handlerutil.GetSessionID(ctx)
-			if conversation == "" {
-				conversation = info.ConnectionID + "|" + info.Model
+			sessionID := handlerutil.GetSessionID(ctx)
+			firstUser := pfp["firstUser"]
+			scope := prefixMemoScope(ctx, info.ConnectionID, info.Model)
+			conversation := scope + prefixMemoKey(sessionID, "", "", firstUser)
+			cur := prefixFingerprint{system: pfp["system"], tools: pfp["tools"], messages: pfp["messages"], conversation: pfp["conversation"]}
+			var prev prefixFingerprint
+			var hasPrev bool
+			if sessionID != "" || firstUser == "" {
+				prev, hasPrev = processPrefixMemo.swap(conversation, cur)
+			} else {
+				prev, hasPrev = processPrefixMemo.swapForConversation(scope+"||", conversation, cur)
 			}
-			cur := prefixFingerprint{system: pfp["system"], tools: pfp["tools"], messages: pfp["messages"]}
-			prev, hasPrev := processPrefixMemo.swap(conversation, cur)
 			if rep := cacheBreakReport(usage.PromptTokens, cachedTokens, cur, prev, hasPrev); rep != nil {
 				// The tokens the miss re-billed at the full input rate are the
 				// tax this break cost; the cache rate the rest paid is already

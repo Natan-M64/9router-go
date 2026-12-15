@@ -67,6 +67,16 @@ describe('computeProviderThinkingOptions', () => {
     ).toBeNull()
   })
 
+  test('includes a persisted mode missing from discovered model capabilities', () => {
+    expect(
+      computeProviderThinkingOptions({
+        modelThinkingLevels: [[], ['low', 'high']],
+        isCompatibleNode: true,
+        currentMode: 'off',
+      }),
+    ).toEqual(['auto', 'off', 'on', 'low', 'high'])
+  })
+
   test('built-in non-reasoning provider keeps persisted non-auto override visible and resettable', () => {
     expect(
       computeProviderThinkingOptions({

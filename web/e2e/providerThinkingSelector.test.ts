@@ -83,8 +83,14 @@ describe('provider thinking selector (#1214)', () => {
       expect(afterSave.providerThinking?.[nodeId]?.mode).toBe('off')
 
       await page.reload()
-      await thinkingSelect.waitFor()
-      expect(await thinkingSelect.inputValue()).toBe('off')
+      await page.waitForFunction(
+        (id) => {
+          const select = document.querySelector<HTMLSelectElement>('[aria-label="Provider thinking mode"]')
+          return select?.value === 'off' && select.isConnected && location.pathname.endsWith(id)
+        },
+        nodeId,
+        { timeout: 10_000 },
+      )
 
       await Promise.all([
         page.waitForResponse(
