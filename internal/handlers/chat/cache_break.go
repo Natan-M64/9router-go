@@ -34,6 +34,14 @@ type prefixFingerprint struct {
 	at           time.Time
 }
 
+type prefixMemoKeyKind uint8
+
+const (
+	prefixMemoSession prefixMemoKeyKind = iota
+	prefixMemoAnchored
+	prefixMemoUnanchored
+)
+
 // prefixMemoKeyID keeps key namespaces distinct.
 type prefixMemoKeyID struct {
 	kind  prefixMemoKeyKind
@@ -46,18 +54,11 @@ type prefixMemoEntry struct {
 	kind        prefixMemoKeyKind
 }
 
-type prefixMemoKeyKind uint8
-
-const (
-	prefixMemoSession prefixMemoKeyKind = iota
-	prefixMemoAnchored
-	prefixMemoUnanchored
-)
-
 // prefixMemo remembers the last fingerprint per conversation so a request can
 // be compared with the one before it. A conversation uses the session ID when
-// present, otherwise connection, model, and first-user-message hash. If that
-// anchor changes, recovery requires a strong unique message overlap.
+// present; otherwise it uses caller, connection, model, and first-user-message
+// hash. When that anchor changes, recovery requires a strong unique retained
+// message suffix and stable system/tools fingerprints.
 type prefixMemo struct {
 	mu      sync.Mutex
 	entries map[prefixMemoKeyID]prefixMemoEntry
