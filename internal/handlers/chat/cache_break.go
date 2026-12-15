@@ -183,23 +183,12 @@ func cacheBreakReport(prompt, cached int, cur prefixFingerprint, prev prefixFing
 }
 
 // messageHashLen is the length of each entry in prefixFingerprint.messages, as
-// written by messageHash in detail_composition.go.
+// written by messageHash in detail_composition.go. Three shared hashes are the
+// minimum evidence used to recover a rewritten anchor.
 const (
 	messageHashLen                = 8
 	cacheBreakMemoMinSharedSuffix = 3
 )
-
-// commonMessageSuffix returns the number of trailing message hashes shared by
-// two chains.
-func commonMessageSuffix(a, b string) int {
-	count := 0
-	for len(a) >= messageHashLen && len(b) >= messageHashLen && a[len(a)-messageHashLen:] == b[len(b)-messageHashLen:] {
-		count++
-		a = a[:len(a)-messageHashLen]
-		b = b[:len(b)-messageHashLen]
-	}
-	return count
-}
 
 // longestSharedMessageSequence returns the longest contiguous overlap anywhere
 // in bounded message chains, supporting prune-plus-append request shapes.
