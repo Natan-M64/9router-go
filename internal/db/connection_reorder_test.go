@@ -2,6 +2,8 @@ package db
 
 import (
 	"context"
+	"errors"
+	"time"
 
 	"slices"
 	"testing"
@@ -254,5 +256,154 @@ func TestUpdateConnectionData_LeavesOtherColumnsAlone(t *testing.T) {
 	}
 	if got.Data != `{"apiKey":"sk-new"}` {
 		t.Errorf("data = %q, want the refreshed payload", got.Data)
+	}
+}
+
+// SwapProviderConnections relocates a row to the slot of a row the operator
+// sees as its neighbour. The provider page filters rows by tab, so that
+// neighbour can be several pool slots away; the move must land the row there
+// rather than swapping with the pool neighbour the operator never saw.
+func TestSwapProviderConnections_RelocatesToVisibleNeighbour(t *testing.T) {
+	tests := []struct {
+		name      string
+		id        string
+		target    string
+		direction int
+		want      []string
+	}{
+		{
+			name:      "adjacent target behaves like a swap",
+			id:        "a",
+			target:    "b",
+			direction: 1,
+			want:      []string{"b", "a", "c", "d"},
+		},
+		{
+			name:      "moving down lands the row after a non-adjacent target",
+			id:        "a",
+			target:    "d",
+			direction: 1,
+			want:      []string{"b", "c", "d", "a"},
+		},
+		{
+			name:      "moving up into a non-adjacent slot",
+			id:        "d",
+			target:    "b",
+			direction: -1,
+			want:      []string{"a", "d", "b", "c"},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			database, cleanup := setupTestDB(t)
+			defer cleanup()
+			repo := NewRepo(database)
+			seedOrderedConnections(t, repo, "antigravity", []string{"a", "b", "c", "d"}, nil)
+
+			if err := repo.MoveProviderConnectionTo("antigravity", tt.id, tt.target, tt.direction); err != nil {
+				t.Fatalf("SwapProviderConnections() error = %v", err)
+			}
+			order, _ := rankedPool(t, repo, "antigravity")
+			if !slices.Equal(order, tt.want) {
+				t.Errorf("pool = %v, want %v", order, tt.want)
+			}
+		})
+	}
+}
+
+func TestSwapProviderConnections_RejectsForeignTarget(t *testing.T) {
+	database, cleanup := setupTestDB(t)
+	defer cleanup()
+	repo := NewRepo(database)
+	seedOrderedConnections(t, repo, "antigravity", []string{"a", "b"}, nil)
+	seedOrderedConnections(t, repo, "opencode", []string{"x"}, nil)
+
+	if err := repo.MoveProviderConnectionTo("antigravity", "a", "x", 1); err == nil {
+		t.Fatal("SwapProviderConnections() error = nil, want the foreign target rejected")
+	}
+	order, _ := rankedPool(t, repo, "antigravity")
+	if !slices.Equal(order, []string{"a", "b"}) {
+		t.Errorf("pool = %v, want the rejected move to change nothing", order)
+	}
+}
+
+func TestMoveProviderConnectionToIsIdempotent(t *testing.T) {
+	for _, tt := range []struct {
+		name, id, target string
+		direction        int
+		want             []string
+	}{
+		{"down", "a", "c", 1, []string{"b", "c", "a", "d"}},
+		{"up", "d", "b", -1, []string{"a", "d", "b", "c"}},
+		{"already past down target", "d", "b", 1, []string{"a", "b", "c", "d"}},
+		{"already past up target", "a", "c", -1, []string{"a", "b", "c", "d"}},
+		{"target only places before", "a", "d", 0, []string{"b", "c", "a", "d"}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			database, cleanup := setupTestDB(t)
+			defer cleanup()
+			repo := NewRepo(database)
+			seedOrderedConnections(t, repo, "idempotent", []string{"a", "b", "c", "d"}, nil)
+			for i := 0; i < 2; i++ {
+				if err := repo.MoveProviderConnectionTo("idempotent", tt.id, tt.target, tt.direction); err != nil {
+					t.Fatal(err)
+				}
+				got, _ := rankedPool(t, repo, "idempotent")
+				if !slices.Equal(got, tt.want) {
+					t.Fatalf("request %d: got %v, want %v", i+1, got, tt.want)
+				}
+			}
+		})
+	}
+}
+
+func TestReorderTieOrderMatchesList(t *testing.T) {
+	database, cleanup := setupTestDB(t)
+	defer cleanup()
+	repo := NewRepo(database)
+	seedOrderedConnections(t, repo, "tie-order", []string{"b", "a", "c"}, map[string]*int{"a": lo.ToPtr(1), "b": lo.ToPtr(1)})
+	if _, err := database.Exec(`UPDATE providerConnections SET updatedAt = '2020-01-01T00:00:00Z' WHERE provider = ?`, "tie-order"); err != nil {
+		t.Fatal(err)
+	}
+	conns, err := repo.GetProviderConnections("tie-order", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := []string{conns[0].ID, conns[1].ID, conns[2].ID}
+	if !slices.Equal(got, []string{"a", "b", "c"}) {
+		t.Fatalf("list order = %v", got)
+	}
+	if err := repo.ReorderProviderConnections("tie-order", "a", 1); err != nil {
+		t.Fatal(err)
+	}
+	order, _ := rankedPool(t, repo, "tie-order")
+	if !slices.Equal(order, []string{"b", "a", "c"}) {
+		t.Fatalf("reorder = %v", order)
+	}
+}
+
+func TestReorderCancelledWhileWaitingForSQLiteConnection(t *testing.T) {
+	database, cleanup := setupTestDB(t)
+	defer cleanup()
+	database.SetMaxOpenConns(1)
+	repo := NewRepo(database)
+	seedOrderedConnections(t, repo, "cancel-reorder", []string{"a", "b"}, nil)
+	tx, err := database.Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
+	defer cancel()
+	err = repo.ReorderProviderConnectionsContext(ctx, "cancel-reorder", "a", 1)
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("error = %v, want deadline exceeded", err)
+	}
+	if err := tx.Rollback(); err != nil {
+		t.Fatal(err)
+	}
+	order, _ := rankedPool(t, repo, "cancel-reorder")
+	if !slices.Equal(order, []string{"a", "b"}) {
+		t.Fatalf("order after cancellation = %v", order)
 	}
 }

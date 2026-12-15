@@ -137,6 +137,8 @@ func RegisterRoutes(r chi.Router, h *DashboardHandler) {
 		r.Delete("/connections/{id}", h.HandleDeleteConnection)
 		r.Delete("/providers/{id}", h.HandleDeleteConnection)
 		r.Post("/connections/{id}/test", h.HandleTestConnection)
+		r.Post("/connections/{id}/reorder", h.HandleReorderConnection)
+		r.Post("/providers/{id}/reorder", h.HandleReorderConnection)
 		r.Post("/providers/{id}/test", h.HandleTestConnection)
 		r.Get("/providers/{id}/models", h.HandleGetConnectionModels)
 		r.Get("/providers/{id}/export-keys", h.HandleExportProviderKeys)

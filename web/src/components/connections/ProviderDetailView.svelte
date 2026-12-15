@@ -37,7 +37,7 @@
     connections: ProviderConnection[]
     providerNodes: ProviderNode[]
     onBack: () => void
-    onRefresh: () => void
+    onRefresh: () => void | Promise<void>
     /** Called with the new id after a URL-suffix rename moves this node. */
     onSelectProvider?: (id: string) => void
   }

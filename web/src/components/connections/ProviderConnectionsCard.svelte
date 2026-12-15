@@ -42,7 +42,7 @@
     isFreebuff: boolean
     isAuthorizingFreebuff: boolean
     freebuffSessions: Record<string, FreebuffSessionStatusResponse>
-    onRefresh: () => void
+    onRefresh: () => void | Promise<void>
     onAddOAuth: () => void
     onAddKey: () => void
     onFreebuffAuthorize: () => void
@@ -515,15 +515,15 @@ let supportsReconnect = $derived(
   // The in-flight flag also stops a second click from firing a swap computed
   // from the same stale list (last-write-wins, so the list appeared frozen).
   async function swapPriority(idx: number, delta: -1 | 1) {
-    const conn = providerConnections[idx]
+    const conn = tabConnections[idx]
     if (!conn || reorderingConnId) return
-    const target = providerConnections[idx + delta]
+    const target = tabConnections[idx + delta]
     if (!target) return
 
     reorderingConnId = conn.id
     try {
-      await api.reorderConnection(conn.id, delta < 0 ? 'up' : 'down')
-      onRefresh()
+      await api.reorderConnection(conn.id, delta < 0 ? 'up' : 'down', target.id)
+      await onRefresh()
     } catch (err) {
       alert(`Reorder failed: ${err instanceof Error ? err.message : String(err)}`)
     } finally {
@@ -900,7 +900,7 @@ let supportsReconnect = $derived(
       <div class="relative z-50 flex min-w-0 flex-col divide-y divide-black/[0.03] dark:divide-white/[0.03] max-h-[500px] overflow-y-auto pr-1">
         {#each tabConnections as conn, idx (conn.id)}
           {@const isFirst = idx === 0}
-          {@const isLast = idx === providerConnections.length - 1}
+          {@const isLast = idx === tabConnections.length - 1}
           {@const isSelected = selectedConnIds.includes(conn.id)}
           {@const status = oneByOneStatuses[conn.id]}
           {@const specificData = conn.providerSpecificData as Record<string, unknown> | undefined}
