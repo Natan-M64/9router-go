@@ -157,7 +157,7 @@ func NewOpenCodeExecuteBridgeWriter(w http.ResponseWriter) http.ResponseWriter {
 	if _, already := w.(*openCodeExecuteBridgeWriter); already {
 		return w
 	}
-	return &openCodeExecuteBridgeWriter{ResponseWriter: w, pending: map[int]*pendingExecuteCall{}}
+	return &openCodeExecuteBridgeWriter{ResponseWriter: w, pending: map[int]*pendingExecuteCall{}, trailingNL: 2}
 }
 
 func pendingKey(choiceIndex, callIndex int) int { return choiceIndex*10000 + callIndex }
@@ -254,7 +254,9 @@ func (w *openCodeExecuteBridgeWriter) writeLine(line string) error {
 					// A non-execute name on a held slot: a different call
 					// reused the index. Replay what was held and pass this
 					// fragment through untouched.
-					w.replayEntry(entry)
+					if err := w.replayEntry(entry); err != nil {
+						return err
+					}
 					delete(w.pending, key)
 					continue
 				}
@@ -301,10 +303,20 @@ func (w *openCodeExecuteBridgeWriter) noteTrailing(line string) {
 	w.trailingNL = trail
 }
 
-func (w *openCodeExecuteBridgeWriter) replayEntry(entry *pendingExecuteCall) {
-	for _, raw := range entry.rawLines {
-		_ = w.raw(raw)
+func (w *openCodeExecuteBridgeWriter) replayEntry(entry *pendingExecuteCall) error {
+	if w.trailingNL < 2 {
+		if err := w.raw(strings.Repeat("\n", 2-w.trailingNL)); err != nil {
+			return err
+		}
 	}
+	for _, raw := range entry.rawLines {
+		// Separators passed through while these lines were held. Restore an
+		// event boundary for each replayed data line.
+		if err := w.raw(raw + "\n"); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // flushPending emits every held call: rewritten when its assembled code parses
@@ -330,7 +342,7 @@ func (w *openCodeExecuteBridgeWriter) flushPending() error {
 	for _, e := range entries {
 		delete(w.pending, e.key)
 		if e.key < 0 {
-			if err := w.raw(e.call.rawLines[0]); err != nil {
+			if err := w.replayEntry(e.call); err != nil {
 				return err
 			}
 			continue
@@ -341,7 +353,9 @@ func (w *openCodeExecuteBridgeWriter) flushPending() error {
 			}
 			continue
 		}
-		w.replayEntry(e.call)
+		if err := w.replayEntry(e.call); err != nil {
+			return err
+		}
 	}
 	return nil
 }
@@ -366,8 +380,7 @@ func (w *openCodeExecuteBridgeWriter) writeRewrittenCall(entry *pendingExecuteCa
 	}
 	encoded, err := json.Marshal(chunk, json.Deterministic(true))
 	if err != nil {
-		w.replayEntry(entry)
-		return nil
+		return w.replayEntry(entry)
 	}
 	return w.raw("data: " + string(encoded) + "\n\n")
 }
