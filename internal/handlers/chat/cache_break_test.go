@@ -15,6 +15,45 @@ func fp(system, tools string) prefixFingerprint {
 	return prefixFingerprint{system: system, tools: tools}
 }
 
+func TestPrefixMemoTreatsChangedAnchorAsNewConversation(t *testing.T) {
+	m := newPrefixMemo(nil)
+	m.swap("conn|model|explicit-session", prefixFingerprint{system: "s2", tools: "t2", messages: "aaaaaaaa" + "bbbbbbbb" + "cccccccc" + "dddddddd"})
+	m.swapForConversation("conn|model|", "conn|model|anchor", prefixFingerprint{system: "s", tools: "t", messages: "aaaaaaaa" + "bbbbbbbb" + "cccccccc" + "dddddddd"})
+	_, ok := m.swapForConversation("conn|model|", "conn|model|rewritten-anchor", prefixFingerprint{system: "s", tools: "t", messages: "eeeeeeee" + "bbbbbbbb" + "cccccccc" + "dddddddd"})
+	if !ok {
+		t.Fatal("unique anchored entry should be recovered")
+	}
+	if _, ok := m.swap("conn|model|explicit-session", prefixFingerprint{system: "s2", tools: "t2"}); !ok {
+		t.Fatal("fallback recovery must not remove or consume an explicit session entry")
+	}
+	if _, ok := m.swap("conn|model|original-anchor", prefixFingerprint{system: "s", tools: "t", messages: "aaaaaaaa"}); ok {
+		t.Fatal("changed first-user anchor must not guess a prior conversation")
+	}
+}
+
+func TestPrefixMemoFindsFrontRewriteWhenSuffixUniquelyIdentifiesConversation(t *testing.T) {
+	m := newPrefixMemo(nil)
+	m.swapForConversation("conn|model|", "conn|model|original-anchor", prefixFingerprint{system: "s", tools: "t", messages: "aaaaaaaa" + "bbbbbbbb" + "cccccccc" + "eeeeeeee"})
+	cur := prefixFingerprint{system: "s", tools: "t", messages: "dddddddd" + "bbbbbbbb" + "cccccccc" + "eeeeeeee"}
+	prev, ok := m.swapForConversation("conn|model|", "conn|model|new-anchor", cur)
+	if !ok {
+		t.Fatal("unique shared message suffix should identify prior fingerprint")
+	}
+	if report := cacheBreakReport(60000, 20000, cur, prev, ok); report["cause"] != "history-rewritten" || report["firstMovedIndex"] != 0 {
+		t.Errorf("report = %v, want history-rewritten at index 0", report)
+	}
+}
+
+func TestPrefixMemoLeavesAmbiguousConversationsSeparate(t *testing.T) {
+	m := newPrefixMemo(nil)
+	m.swapForConversation("conn|model|", "conn|model|anchor-a", prefixFingerprint{system: "s", tools: "t", messages: "aaaaaaaa" + "bbbbbbbb"})
+	m.swapForConversation("conn|model|", "conn|model|anchor-b", prefixFingerprint{system: "s", tools: "t", messages: "cccccccc" + "bbbbbbbb"})
+	cur := prefixFingerprint{system: "s", tools: "t", messages: "dddddddd" + "bbbbbbbb"}
+	if _, ok := m.swapForConversation("conn|model|", "conn|model|new-anchor", cur); ok {
+		t.Fatal("two equally matching conversations must not be associated")
+	}
+}
+
 func TestCacheBreakIgnoresHealthyAndSmallRequests(t *testing.T) {
 	if r := cacheBreakReport(50000, 47000, fp("a", "t"), fp("a", "t"), true); r != nil {
 		t.Errorf("a 94%% hit must not be reported: %v", r)
@@ -124,6 +163,9 @@ func TestLogUsageStoresCacheBreakForTheConversation(t *testing.T) {
 			t.Fatal(err)
 		}
 		causes = append(causes, got.CacheBreak.Cause)
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
 	}
 	if len(causes) != 2 || causes[0] != "first-seen" || causes[1] != "system-changed" {
 		t.Errorf("stored causes = %v, want [first-seen system-changed]", causes)
