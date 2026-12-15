@@ -40,6 +40,7 @@ type prefixMemoKeyID struct {
 	value string
 }
 
+// prefixMemoEntry stores one conversation fingerprint and its key namespace.
 type prefixMemoEntry struct {
 	fingerprint prefixFingerprint
 	kind        prefixMemoKeyKind
