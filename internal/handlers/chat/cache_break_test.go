@@ -26,15 +26,15 @@ func TestPrefixMemoTreatsChangedAnchorAsNewConversation(t *testing.T) {
 	if _, ok := m.swap("conn|model|explicit-session", prefixFingerprint{system: "s2", tools: "t2"}); !ok {
 		t.Fatal("fallback recovery must not remove or consume an explicit session entry")
 	}
-	if _, ok := m.swap("conn|model|original-anchor", prefixFingerprint{system: "s", tools: "t", messages: "aaaaaaaa"}); ok {
-		t.Fatal("changed first-user anchor must not guess a prior conversation")
+	if _, ok := m.swapForConversation("conn|model|", "conn|model|original-anchor", prefixFingerprint{system: "s", tools: "t", messages: "xxxxxxxx" + "yyyyyyyy" + "zzzzzzzz" + "wwwwwwww"}); ok {
+		t.Fatal("changed first-user anchor without shared sequence must not recover a prior conversation")
 	}
 }
 
 func TestPrefixMemoFindsFrontRewriteWhenSuffixUniquelyIdentifiesConversation(t *testing.T) {
 	m := newPrefixMemo(nil)
 	m.swapForConversation("conn|model|", "conn|model|original-anchor", prefixFingerprint{system: "s", tools: "t", messages: "aaaaaaaa" + "bbbbbbbb" + "cccccccc" + "eeeeeeee"})
-	cur := prefixFingerprint{system: "s", tools: "t", messages: "dddddddd" + "bbbbbbbb" + "cccccccc" + "eeeeeeee"}
+	cur := prefixFingerprint{system: "s", tools: "t", messages: "dddddddd" + "bbbbbbbb" + "cccccccc" + "eeeeeeee" + "ffffffff"}
 	prev, ok := m.swapForConversation("conn|model|", "conn|model|new-anchor", cur)
 	if !ok {
 		t.Fatal("unique shared message suffix should identify prior fingerprint")
@@ -44,11 +44,25 @@ func TestPrefixMemoFindsFrontRewriteWhenSuffixUniquelyIdentifiesConversation(t *
 	}
 }
 
+func TestPrefixMemoRecoversFrontRewriteWithAppendedTurns(t *testing.T) {
+	m := newPrefixMemo(nil)
+	previous := "aaaaaaaa" + "bbbbbbbb" + "cccccccc" + "dddddddd"
+	m.swapForConversation("conn|model|", "conn|model|old-anchor", prefixFingerprint{system: "s", tools: "t", messages: previous})
+	current := "eeeeeeee" + "bbbbbbbb" + "cccccccc" + "dddddddd" + "ffffffff"
+	prev, ok := m.swapForConversation("conn|model|", "conn|model|new-anchor", prefixFingerprint{system: "s", tools: "t", messages: current})
+	if !ok {
+		t.Fatal("rewrite plus appended turn should recover previous fingerprint")
+	}
+	if report := cacheBreakReport(60000, 20000, prefixFingerprint{system: "s", tools: "t", messages: current}, prev, ok); report["cause"] != "history-rewritten" {
+		t.Errorf("report = %v, want history-rewritten", report)
+	}
+}
+
 func TestPrefixMemoLeavesAmbiguousConversationsSeparate(t *testing.T) {
 	m := newPrefixMemo(nil)
-	m.swapForConversation("conn|model|", "conn|model|anchor-a", prefixFingerprint{system: "s", tools: "t", messages: "aaaaaaaa" + "bbbbbbbb"})
-	m.swapForConversation("conn|model|", "conn|model|anchor-b", prefixFingerprint{system: "s", tools: "t", messages: "cccccccc" + "bbbbbbbb"})
-	cur := prefixFingerprint{system: "s", tools: "t", messages: "dddddddd" + "bbbbbbbb"}
+	m.entries["conn|model|anchor-a"] = prefixMemoEntry{kind: prefixMemoAnchored, fingerprint: prefixFingerprint{system: "s", tools: "t", messages: "aaaaaaaa" + "bbbbbbbb" + "cccccccc" + "dddddddd" + "eeeeeeee", at: time.Now()}}
+	m.entries["conn|model|anchor-b"] = prefixMemoEntry{kind: prefixMemoAnchored, fingerprint: prefixFingerprint{system: "s", tools: "t", messages: "ffffffff" + "bbbbbbbb" + "cccccccc" + "dddddddd" + "eeeeeeee", at: time.Now()}}
+	cur := prefixFingerprint{system: "s", tools: "t", messages: "gggggggg" + "bbbbbbbb" + "cccccccc" + "dddddddd" + "eeeeeeee"}
 	if _, ok := m.swapForConversation("conn|model|", "conn|model|new-anchor", cur); ok {
 		t.Fatal("two equally matching conversations must not be associated")
 	}

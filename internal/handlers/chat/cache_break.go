@@ -28,12 +28,7 @@ type prefixFingerprint struct {
 	at       time.Time
 }
 
-// prefixMemo remembers the last fingerprint per conversation so a request can
-// be compared with the one before it. A conversation is keyed by session ID
-// when present, otherwise by connection, model, and first-user-message hash.
-// If that anchor changes, a unique prior fingerprint with the longest shared
-// message suffix may be recovered; ties remain unassociated to avoid false
-// matches between parallel conversations.
+// prefixMemoEntry stores one conversation fingerprint and its key namespace.
 type prefixMemoEntry struct {
 	fingerprint prefixFingerprint
 	kind        prefixMemoKeyKind
@@ -47,6 +42,10 @@ const (
 	prefixMemoUnanchored
 )
 
+// prefixMemo remembers the last fingerprint per conversation so a request can
+// be compared with the one before it. A conversation uses the session ID when
+// present, otherwise connection, model, and first-user-message hash. If that
+// anchor changes, recovery requires a strong unique message overlap.
 type prefixMemo struct {
 	mu      sync.Mutex
 	entries map[string]prefixMemoEntry
@@ -66,8 +65,8 @@ func (m *prefixMemo) swap(key string, fp prefixFingerprint) (prefixFingerprint, 
 	return m.swapKey(key, fp, prefixMemoSession, "")
 }
 
-// swapForConversation finds a unique prior entry by longest shared message
-// suffix after an anchor change. Ambiguous entries stay separate.
+// swapForConversation finds a unique prior entry by longest shared contiguous
+// message sequence after an anchor change. Ambiguous entries stay separate.
 func (m *prefixMemo) swapForConversation(prefix, key string, fp prefixFingerprint) (prefixFingerprint, bool) {
 	if key == prefix {
 		return m.swapKey(key, fp, prefixMemoUnanchored, prefix)
@@ -87,22 +86,32 @@ func (m *prefixMemo) swapKey(key string, fp prefixFingerprint, kind prefixMemoKe
 	}
 	if !ok && prefix != "" {
 		matchedKey := ""
-		bestSuffix, ambiguous := 0, false
+		bestOverlap := 0
+		bestKeys := make(map[string]struct{})
+		matchedKeys := make(map[string]prefixFingerprint)
 		for candidateKey, candidate := range m.entries {
 			if len(candidateKey) < len(prefix) || candidateKey[:len(prefix)] != prefix || now.Sub(candidate.fingerprint.at) > cacheBreakMemoTTL || candidate.kind != prefixMemoAnchored || candidate.fingerprint.system != fp.system || candidate.fingerprint.tools != fp.tools {
 				continue
 			}
-			suffix := commonMessageSuffix(candidate.fingerprint.messages, fp.messages)
-			if suffix < cacheBreakMemoMinSharedSuffix {
+			overlap := longestSharedMessageSequence(candidate.fingerprint.messages, fp.messages, cacheBreakMemoMinSharedSuffix)
+			if overlap < cacheBreakMemoMinSharedSuffix {
 				continue
 			}
-			if suffix > bestSuffix {
-				matchedKey, prev, bestSuffix, ambiguous = candidateKey, candidate.fingerprint, suffix, false
-			} else if suffix > 0 && suffix == bestSuffix {
-				ambiguous = true
+			if overlap > bestOverlap {
+				bestOverlap = overlap
+				bestKeys = map[string]struct{}{candidateKey: {}}
+				matchedKeys = map[string]prefixFingerprint{candidateKey: candidate.fingerprint}
+			} else if overlap == bestOverlap {
+				bestKeys[candidateKey] = struct{}{}
+				matchedKeys[candidateKey] = candidate.fingerprint
 			}
 		}
-		ok = matchedKey != "" && !ambiguous
+		if len(bestKeys) == 1 {
+			for candidateKey, candidate := range matchedKeys {
+				matchedKey, prev = candidateKey, candidate
+			}
+		}
+		ok = len(bestKeys) == 1 && matchedKey != ""
 		if ok {
 			delete(m.entries, matchedKey)
 		}
@@ -181,8 +190,7 @@ const (
 )
 
 // commonMessageSuffix returns the number of trailing message hashes shared by
-// two chains. A shared suffix is evidence that a pruned/re-written front still
-// belongs to the same conversation; zero is deliberately not enough to guess.
+// two chains.
 func commonMessageSuffix(a, b string) int {
 	count := 0
 	for len(a) >= messageHashLen && len(b) >= messageHashLen && a[len(a)-messageHashLen:] == b[len(b)-messageHashLen:] {
@@ -191,6 +199,27 @@ func commonMessageSuffix(a, b string) int {
 		b = b[:len(b)-messageHashLen]
 	}
 	return count
+}
+
+// longestSharedMessageSequence returns the longest contiguous overlap anywhere
+// in bounded message chains, supporting prune-plus-append request shapes.
+func longestSharedMessageSequence(previous, current string, minHashes int) int {
+	if minHashes <= 0 {
+		return 0
+	}
+	longest := 0
+	for previousStart := 0; previousStart+messageHashLen <= len(previous); previousStart += messageHashLen {
+		for currentStart := 0; currentStart+messageHashLen <= len(current); currentStart += messageHashLen {
+			length := 0
+			for previousStart+length+messageHashLen <= len(previous) && currentStart+length+messageHashLen <= len(current) && previous[previousStart+length:previousStart+length+messageHashLen] == current[currentStart+length:currentStart+length+messageHashLen] {
+				length += messageHashLen
+			}
+			if hashes := length / messageHashLen; hashes > longest {
+				longest = hashes
+			}
+		}
+	}
+	return longest
 }
 
 // firstMovedMessage returns the zero-based index of the first message whose
