@@ -17,8 +17,8 @@ import (
 const providerConnectionColumns = `id, provider, authType, name, email, priority, isActive, data, lastUsedAt, consecutiveUseCount, createdAt, updatedAt`
 
 // connectionSortOrder mirrors the JavaScript ordering: rows with no priority sort
-// last, ties break on the most recently updated row.
-const connectionSortOrder = `ORDER BY CASE WHEN priority IS NULL THEN 999999 ELSE priority END ASC, updatedAt DESC`
+// last, ties break on the most recently updated row, then by ID.
+const connectionSortOrder = `ORDER BY CASE WHEN priority IS NULL THEN 999999 ELSE priority END ASC, updatedAt DESC, id ASC`
 
 // scanConnection fills a connection from a row shaped like
 // providerConnectionColumns. Both *sql.Row and *sql.Rows satisfy it, so the

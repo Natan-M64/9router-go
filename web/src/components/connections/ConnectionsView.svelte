@@ -8,7 +8,7 @@
   interface Props {
     connections?: ProviderConnection[]
     providerNodes?: ProviderNode[]
-    onRefresh: () => void
+    onRefresh: () => void | Promise<void>
     selectedProviderId?: string | null
     onSelectProvider?: (id: string) => void
     onBackToOverview?: () => void

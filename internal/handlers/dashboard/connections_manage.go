@@ -2,11 +2,13 @@ package dashboard
 
 import (
 	json "encoding/json/v2"
+	"errors"
 	"io"
 	"net/http"
 	"strings"
 
 	"9router/proxy/internal/connlimit"
+	"9router/proxy/internal/db"
 	"9router/proxy/internal/handlerutil"
 	"9router/proxy/internal/middleware"
 )
@@ -32,6 +34,7 @@ func (h *DashboardHandler) HandleReorderConnection(w http.ResponseWriter, r *htt
 	}
 	var body struct {
 		Direction string `json:"direction"`
+		TargetID  string `json:"targetId"`
 	}
 	if err := json.Unmarshal(raw, &body); err != nil {
 		handlerutil.WriteJSONError(w, http.StatusBadRequest, "invalid JSON")
@@ -44,6 +47,11 @@ func (h *DashboardHandler) HandleReorderConnection(w http.ResponseWriter, r *htt
 		direction = -1
 	case "down":
 		direction = 1
+	case "":
+		if strings.TrimSpace(body.TargetID) == "" {
+			handlerutil.WriteJSONError(w, http.StatusBadRequest, `direction must be "up" or "down"`)
+			return
+		}
 	default:
 		handlerutil.WriteJSONError(w, http.StatusBadRequest, `direction must be "up" or "down"`)
 		return
@@ -59,8 +67,18 @@ func (h *DashboardHandler) HandleReorderConnection(w http.ResponseWriter, r *htt
 		return
 	}
 
-	if err := h.Repo.ReorderProviderConnections(conn.Provider, id, direction); err != nil {
-		handlerutil.WriteJSONError(w, http.StatusInternalServerError, err.Error())
+	var moveErr error
+	if target := strings.TrimSpace(body.TargetID); target != "" {
+		moveErr = h.Repo.MoveProviderConnectionToContext(r.Context(), conn.Provider, id, target, direction)
+	} else {
+		moveErr = h.Repo.ReorderProviderConnectionsContext(r.Context(), conn.Provider, id, direction)
+	}
+	if errors.Is(moveErr, db.ErrReorderTargetNotFound) {
+		handlerutil.WriteJSONError(w, http.StatusBadRequest, "targetId must name a connection in the same provider pool")
+		return
+	}
+	if moveErr != nil {
+		handlerutil.WriteJSONError(w, http.StatusInternalServerError, moveErr.Error())
 		return
 	}
 
@@ -69,7 +87,11 @@ func (h *DashboardHandler) HandleReorderConnection(w http.ResponseWriter, r *htt
 		handlerutil.WriteJSONError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	handlerutil.WriteJSON(w, http.StatusOK, map[string]any{"status": "ok", "id": id, "connections": conns})
+	sanitized := make([]map[string]any, 0, len(conns))
+	for _, c := range conns {
+		sanitized = append(sanitized, sanitizeProviderConnection(c))
+	}
+	handlerutil.WriteJSON(w, http.StatusOK, map[string]any{"status": "ok", "id": id, "connections": sanitized})
 }
 
 func mergeMapField(target map[string]any, key string, source map[string]any) {

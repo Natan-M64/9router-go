@@ -4,9 +4,13 @@ import (
 	"context"
 	"database/sql"
 	json "encoding/json/v2"
+	"errors"
 	"fmt"
 	"slices"
 	"time"
+
+	"modernc.org/sqlite"
+	sqlite3 "modernc.org/sqlite/lib"
 )
 
 // UpdateProviderConnection updates a provider connection's name, priority, isActive, data, and updatedAt.
@@ -87,6 +91,9 @@ func (r *Repo) SetConnectionPriority(id string, priority int) error {
 	return nil
 }
 
+// ErrReorderTargetNotFound indicates the requested target is outside the pool.
+var ErrReorderTargetNotFound = errors.New("reorder target not found in provider pool")
+
 // ReorderProviderConnections atomically moves one connection within its
 // provider's pool and renumbers the whole pool to a contiguous 1..N sequence.
 //
@@ -97,16 +104,75 @@ func (r *Repo) SetConnectionPriority(id string, priority int) error {
 // renumber in one SQLite transaction makes partial failure impossible, and
 // normalising to 1..N also repairs any duplicates left behind by older data.
 // direction is -1 to move the row up and +1 to move it down.
+
 func (r *Repo) ReorderProviderConnections(provider, id string, direction int) error {
-	tx, err := r.db.Begin()
+	return r.ReorderProviderConnectionsContext(context.Background(), provider, id, direction)
+}
+
+// ReorderProviderConnectionsContext uses the caller's cancellation for the transaction.
+func (r *Repo) ReorderProviderConnectionsContext(ctx context.Context, provider, id string, direction int) error {
+	return r.moveProviderConnection(ctx, provider, id, "", direction)
+}
+
+// MoveProviderConnectionTo places id relative to target in the requested direction.
+// With no direction, id is placed immediately before target.
+func (r *Repo) MoveProviderConnectionTo(provider, id, target string, direction int) error {
+	return r.MoveProviderConnectionToContext(context.Background(), provider, id, target, direction)
+}
+
+// MoveProviderConnectionToContext uses the caller's cancellation for the transaction.
+func (r *Repo) MoveProviderConnectionToContext(ctx context.Context, provider, id, target string, direction int) error {
+	return r.moveProviderConnection(ctx, provider, id, target, direction)
+}
+
+func (r *Repo) moveProviderConnection(ctx context.Context, provider, id, targetID string, direction int) error {
+	const attempts = 10
+	for attempt := 0; ; attempt++ {
+		err := r.moveProviderConnectionOnce(ctx, provider, id, targetID, direction)
+		if err == nil {
+			return nil
+		}
+		var sqliteErr *sqlite.Error
+		if engineOfHandle(r.db) != EngineSQLite || !errors.As(err, &sqliteErr) || sqliteErr.Code()&0xff != sqlite3.SQLITE_BUSY {
+			return err
+		}
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		if attempt == attempts-1 {
+			return err
+		}
+		delay := 5 * time.Millisecond << min(attempt, 4)
+		timer := time.NewTimer(delay)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return ctx.Err()
+		case <-timer.C:
+		}
+	}
+}
+
+func (r *Repo) moveProviderConnectionOnce(ctx context.Context, provider, id, targetID string, direction int) error {
+	var opts *sql.TxOptions
+	if engineOfHandle(r.db) == EnginePostgres {
+		opts = &sql.TxOptions{Isolation: sql.LevelReadCommitted}
+	}
+	tx, err := r.db.BeginTx(ctx, opts)
 	if err != nil {
 		return fmt.Errorf("reorder %s/%s: begin transaction: %w", provider, id, err)
 	}
 	defer func() { _ = tx.Rollback() }()
 
-	rows, err := tx.Query(
-		`SELECT id FROM providerConnections WHERE provider = ?
-		 ORDER BY CASE WHEN priority IS NULL THEN 999999 ELSE priority END ASC, updatedAt DESC, id ASC`,
+	if engineOfHandle(r.db) == EnginePostgres {
+		// Serialize pool reads and writes before taking a READ COMMITTED snapshot.
+		// A hash collision only serializes unrelated providers; it cannot merge them.
+		if _, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(hashtextextended(?, 0))`, "connection-reorder:"+provider); err != nil {
+			return fmt.Errorf("reorder %s/%s: lock pool: %w", provider, id, err)
+		}
+	}
+	rows, err := tx.QueryContext(ctx,
+		`SELECT id FROM providerConnections WHERE provider = ? `+connectionSortOrder,
 		provider,
 	)
 	if err != nil {
@@ -132,17 +198,30 @@ func (r *Repo) ReorderProviderConnections(provider, id string, direction int) er
 		return fmt.Errorf("reorder %s/%s: connection not found in provider pool", provider, id)
 	}
 	target := idx + direction
+	if targetID != "" {
+		target = slices.Index(order, targetID)
+		if target < 0 {
+			return fmt.Errorf("reorder %s/%s target %s: %w", provider, id, targetID, ErrReorderTargetNotFound)
+		}
+		switch {
+		case direction > 0 && idx >= target, direction < 0 && idx <= target:
+			target = idx
+		case direction == 0 && idx < target:
+			target--
+		}
+	}
 	if target < 0 || target >= len(order) {
-		// Already at the edge: still renumber, so a pool carrying stale or
-		// duplicate priorities is normalised even on a no-move request.
 		target = idx
-	} else {
-		order[idx], order[target] = order[target], order[idx]
+	}
+	if target != idx {
+		moved := order[idx]
+		order = slices.Delete(order, idx, idx+1)
+		order = slices.Insert(order, target, moved)
 	}
 
 	now := time.Now().UTC().Format(time.RFC3339)
 	for i, rowID := range order {
-		if _, err = tx.Exec(
+		if _, err = tx.ExecContext(ctx,
 			`UPDATE providerConnections SET priority = ?, updatedAt = ? WHERE id = ?`,
 			i+1, now, rowID,
 		); err != nil {
