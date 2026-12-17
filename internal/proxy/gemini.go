@@ -262,6 +262,12 @@ func sendGeminiNative(
 									if respRetry.StatusCode == http.StatusTooManyRequests && isBareResourceExhausted(errBodyRetry) {
 										antigravityRememberBare429Refusal(ctx, rewrapped, respRetry)
 									}
+									if providers.IsAntigravityStructuredTOS(respRetry.StatusCode, errBodyRetry) {
+										// The retry produced an account verdict, not another quota error.
+										// Never log its body: an appeal link can contain a token.
+										log.Warn("gemini", "retry returned account ToS verdict", "status", respRetry.StatusCode)
+										return nil, &UpstreamError{StatusCode: respRetry.StatusCode, Body: errBodyRetry, Header: respRetry.Header}
+									}
 									log.Warn("gemini", "retry with moved systemInstruction also failed", "status", respRetry.StatusCode, "body", string(errBodyRetry[:min(500, len(errBodyRetry))]))
 									// Return the original 429 so the combo loop can rotate.
 									return nil, &UpstreamError{StatusCode: resp.StatusCode, Body: errBody, Header: resp.Header}

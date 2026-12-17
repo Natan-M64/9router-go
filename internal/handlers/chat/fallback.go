@@ -412,6 +412,12 @@ func (h *ChatHandler) handleAccountFallback(
 			lastErr = ue
 			continue
 		}
+		// A structured Antigravity ToS verdict applies to the account, not a model.
+		// Do not persist the upstream body: it may contain an appeal token.
+		if errors.As(lastErr, &ue) && h.quarantineAntigravityTOS(ctx, provider, connObj.ID, ue) {
+			excludeIDs = append(excludeIDs, connObj.ID)
+			continue
+		}
 		// A model-level fault that is not a permanent deprecation (404,
 		// model-scoped 429, or gateway fault 500-504) earns a transient
 		// cooldown badge: the model is temporarily unavailable, not gone.
@@ -585,6 +591,20 @@ func (h *ChatHandler) handleAccountFallback(
 		return opencodeClosureError(provider, model, lastErr)
 	}
 	return fmt.Errorf("no available connections for provider: %s", provider)
+}
+
+// quarantineAntigravityTOS handles the account-level verdict for both routing paths.
+func (h *ChatHandler) quarantineAntigravityTOS(ctx context.Context, provider, connID string, ue *upstreamError) bool {
+	if provider != "antigravity" || ue == nil || !providers.IsAntigravityStructuredTOS(ue.StatusCode, ue.Body) {
+		return false
+	}
+	if !handlerutil.IsProbeContext(ctx) {
+		if _, _, err := h.Repo.RecordConnectionAccountBanFailure(connID); err != nil {
+			log.Warn("fallback", "account ban lock failed", "conn", connID, "error", err)
+		}
+		h.getSessionAffinity().EvictConnection(connID)
+	}
+	return true
 }
 
 // isProxyEgressRefusal reports the local "pool assigned but unusable"

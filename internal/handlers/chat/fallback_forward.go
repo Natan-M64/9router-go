@@ -980,6 +980,17 @@ func (h *ChatHandler) tryForwardWithConnection(f forwardRequestParams) error {
 		}
 	}
 
+	// Keep the verdict, but discard untrusted fields before diagnostics.
+	// Probes still receive the original body for their existing appeal flow.
+	logErr := fwdErr
+	if errors.As(fwdErr, &ue) && provider == "antigravity" && providers.IsAntigravityStructuredTOS(ue.StatusCode, ue.Body) {
+		safe := *ue
+		safe.Body = []byte(`{"error":{"code":403,"status":"PERMISSION_DENIED","message":"Antigravity account unavailable due to a terms of service violation","details":[{"reason":"TOS_VIOLATION"}]}}`)
+		logErr = &safe
+		if !handlerutil.IsProbeContext(ctx) {
+			fwdErr = &safe
+		}
+	}
 	latencyMs := time.Since(start).Milliseconds()
 
 	// Lightweight request trace for /debug/traces (provider/model latency).
@@ -1161,7 +1172,7 @@ func (h *ChatHandler) tryForwardWithConnection(f forwardRequestParams) error {
 			RTKCategoryCounts:     rtkCategoryCounts,
 		},
 		usage,
-		fwdErr,
+		logErr,
 		latencyMs,
 		body,
 		metrics,
@@ -1173,7 +1184,7 @@ func (h *ChatHandler) tryForwardWithConnection(f forwardRequestParams) error {
 		}, identity...)...)
 	} else if projectProbeCached(connectionID) {
 		log.Debug("fallback", "upstream skipped (cached no-project)", append([]any{
-			"provider", provider, "model", model, "error", fwdErr,
+			"provider", provider, "model", model, "error", logErr,
 		}, identity...)...)
 	} else if errors.As(fwdErr, &zc) {
 		log.Warn("fallback", "upstream returned zero usable content", append([]any{
@@ -1183,7 +1194,7 @@ func (h *ChatHandler) tryForwardWithConnection(f forwardRequestParams) error {
 	} else {
 		log.Warn("fallback", "upstream failed", append([]any{
 			"provider", provider, "model", model,
-			"status", statusCode, "error", fwdErr,
+			"status", statusCode, "error", logErr,
 		}, identity...)...)
 	}
 
